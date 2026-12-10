@@ -30,6 +30,11 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Set up Deno (richiesto da yt-dlp per YouTube)
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
       - name: Install system dependencies (FFmpeg & fonts)
         run: |
           sudo apt-get update
@@ -37,6 +42,11 @@ jobs:
 
       - name: Install Python dependencies
         run: pip install -r requirements-clip.txt
+
+      - name: Avvia il provider di PO token
+        run: |
+          docker run --name bgutil-provider -d --init -p 127.0.0.1:4416:4416 brainicism/bgutil-ytdlp-pot-provider:2.0.2
+          curl --retry 15 --retry-delay 2 --retry-all-errors -fsS http://127.0.0.1:4416/ping
 
       - name: Extract and render clips
         env:
