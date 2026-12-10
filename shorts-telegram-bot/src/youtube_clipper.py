@@ -12,9 +12,14 @@ from google import genai
 from google.genai import errors
 
 from src.pipeline import send_video_to_telegram
-from src.story_generator import FALLBACK_MODELS
 from src.tts_subtitles import WordTiming, _write_ass_file
 from src.video_editor import _escape_ffmpeg_filter_path
+
+
+FALLBACK_MODELS = (
+    "gemini-3.5-flash-lite",
+    "gemini-3.8-flash",
+)
 
 
 def download_youtube_video(url: str, work_dir: Path) -> Path:
@@ -136,7 +141,7 @@ Trascrizione:
                     return valid[:max_clips]
             except (errors.ServerError, errors.ClientError) as exc:
                 last_error = exc
-                if getattr(exc, "status_code", None) in (429, 503) and attempt == 0:
+                if exc.code in (429, 503) and attempt == 0:
                     time.sleep(3)
                     continue
                 break
