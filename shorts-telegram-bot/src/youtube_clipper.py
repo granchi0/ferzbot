@@ -23,8 +23,6 @@ def download_youtube_video(url: str, work_dir: Path) -> Path:
     cmd = [
         "yt-dlp",
         "--no-playlist",
-        "--extractor-args",
-        "youtube:player_client=android,web",
         "-f",
         "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080][ext=mp4]/b",
         "--merge-output-format",
