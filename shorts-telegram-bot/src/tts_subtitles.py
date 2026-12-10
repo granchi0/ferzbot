@@ -3,10 +3,11 @@
 from dataclasses import dataclass
 from pathlib import Path
 import asyncio
+import inspect
 import edge_tts
 
 
-DEFAULT_VOICE = "it-IT-DiegoNeural"
+DEFAULT_VOICE = "it-IT-GiuseppeNeural"
 
 
 @dataclass
@@ -67,7 +68,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     for group in groups:
         for active_idx, active_word in enumerate(group):
             start_t = _format_ass_time(active_word.start)
-            # Evita buchi tra parole dello stesso gruppo
             if active_idx + 1 < len(group):
                 end_t = _format_ass_time(group[active_idx + 1].start)
             else:
@@ -77,7 +77,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             for idx, w in enumerate(group):
                 safe_text = w.text.replace("{", "").replace("}", "")
                 if idx == active_idx:
-                    # Giallo brillante (BGR: 00FFFF) + leggero ingrandimento
                     parts.append(r"{\c&H0000FFFF&\fscx110\fscy110}" + safe_text + r"{\c&H00FFFFFF&\fscx100\fscy100}")
                 else:
                     parts.append(safe_text)
@@ -94,7 +93,11 @@ async def _synthesize_async(
     ass_path: Path,
     voice: str,
 ) -> list[WordTiming]:
-    communicate = edge_tts.Communicate(text=text, voice=voice, rate="+6%")
+    kwargs = {"text": text, "voice": voice, "rate": "+0%"}
+    if "boundary" in inspect.signature(edge_tts.Communicate.__init__).parameters:
+        kwargs["boundary"] = "WordBoundary"
+
+    communicate = edge_tts.Communicate(**kwargs)
     words: list[WordTiming] = []
 
     with audio_path.open("wb") as audio_file:
@@ -114,7 +117,6 @@ async def _synthesize_async(
                 )
 
     if not words:
-        # Fallback semplice se il provider TTS non emette WordBoundary
         raw_words = text.split()
         step = 0.35
         words = [
