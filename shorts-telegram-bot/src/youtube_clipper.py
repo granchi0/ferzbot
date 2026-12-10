@@ -31,8 +31,15 @@ def download_youtube_video(url: str, work_dir: Path) -> Path:
         "mp4",
         "-o",
         output_tpl,
-        url,
     ]
+
+    cookies_content = os.environ.get("YOUTUBE_COOKIES", "").strip()
+    if cookies_content:
+        cookies_path = work_dir / "cookies.txt"
+        cookies_path.write_text(cookies_content + "\n", encoding="utf-8")
+        cmd.extend(["--cookies", str(cookies_path)])
+
+    cmd.append(url)
     subprocess.run(cmd, check=True)
     video_path = work_dir / "source.mp4"
     if not video_path.exists():
