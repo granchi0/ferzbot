@@ -14,7 +14,7 @@ on:
       voice:
         description: "Voce edge-tts"
         required: false
-        default: "it-IT-DiegoNeural"
+        default: "it-IT-GiuseppeNeural"
       chat_id:
         description: "Chat ID Telegram a cui inviare il video"
         required: false
