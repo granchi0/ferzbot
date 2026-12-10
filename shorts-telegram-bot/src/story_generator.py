@@ -1,7 +1,9 @@
 """Generatore di storie brevi ottimizzate per YouTube Shorts."""
 
 import os
+import time
 from google import genai
+from google.genai import errors
 
 
 SYSTEM_PROMPT = """Sei uno sceneggiatore esperto di YouTube Shorts virali in italiano.
@@ -15,9 +17,15 @@ Regole obbligatorie:
 4. Chiudi con un finale ad effetto o una domanda che stimoli i commenti.
 5. Restituisci SOLO il testo da far leggere alla voce narrante, senza titoli né note."""
 
+FALLBACK_MODELS = (
+    "gemini-3.5-flash-lite",
+    "gemini-3-flash-preview",
+    "gemini-2.5-flash-lite",
+)
+
 
 def generate_story(topic: str, model: str = "gemini-3.5-flash-lite") -> str:
-    """Genera una storia breve con Gemini API dato un argomento."""
+    """Genera una storia breve con Gemini API dato un argomento, con retry e fallback."""
     api_key = os.environ.get("GEMINI_API_KEY")
     if not api_key:
         raise RuntimeError(
@@ -26,11 +34,25 @@ def generate_story(topic: str, model: str = "gemini-3.5-flash-lite") -> str:
 
     client = genai.Client(api_key=api_key)
     prompt = f"{SYSTEM_PROMPT}\n\nArgomento richiesto: {topic}"
-    response = client.models.generate_content(
-        model=model,
-        contents=prompt,
-    )
-    text = (response.text or "").strip()
-    if not text:
-        raise RuntimeError("Il modello ha restituito una storia vuota.")
-    return text
+    models_to_try = [model] + [m for m in FALLBACK_MODELS if m != model]
+
+    last_error: Exception | None = None
+    for candidate in models_to_try:
+        for attempt in range(2):
+            try:
+                response = client.models.generate_content(
+                    model=candidate,
+                    contents=prompt,
+                )
+                text = (response.text or "").strip()
+                if text:
+                    return text
+            except (errors.ServerError, errors.ClientError) as exc:
+                last_error = exc
+                status = getattr(exc, "status_code", None)
+                if status in (429, 503) and attempt == 0:
+                    time.sleep(3)
+                    continue
+                break
+
+    raise RuntimeError(f"Impossibile generare la storia con Gemini: {last_error}")
