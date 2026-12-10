@@ -16,7 +16,7 @@ Regole obbligatorie:
 5. Restituisci SOLO il testo da far leggere alla voce narrante, senza titoli né note."""
 
 
-def generate_story(topic: str, model: str = "gemini-2.5-flash") -> str:
+def generate_story(topic: str, model: str = "gemini-3.5-flash-lite") -> str:
     """Genera una storia breve con Gemini API dato un argomento."""
     api_key = os.environ.get("GEMINI_API_KEY")
     if not api_key:
