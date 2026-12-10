@@ -166,7 +166,15 @@ def render_clip(
     ]
 
     ass_path = work_dir / f"clip_{index}.ass"
-    _write_ass_file(clip_words, ass_path)
+    _write_ass_file(
+        clip_words,
+        ass_path,
+        fontsize=56,
+        alignment=2,
+        margin_v=280,
+        outline=4,
+        shadow=2,
+    )
 
     escaped_ass = _escape_ffmpeg_filter_path(ass_path)
     video_filter = (
