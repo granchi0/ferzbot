@@ -1,0 +1,62 @@
+name: Generate YouTube Short
+
+on:
+  workflow_dispatch:
+    inputs:
+      topic:
+        description: "Argomento della storia"
+        required: false
+        default: "una curiosità assurda ma vera sullo spazio"
+      custom_script:
+        description: "Testo personalizzato (opzionale, salta Gemini)"
+        required: false
+        default: ""
+      voice:
+        description: "Voce edge-tts"
+        required: false
+        default: "it-IT-DiegoNeural"
+      chat_id:
+        description: "Chat ID Telegram a cui inviare il video"
+        required: false
+        default: ""
+
+jobs:
+  render-short:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install system dependencies (FFmpeg & fonts)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-dejavu-core
+
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt
+
+      - name: Generate Short video
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          GAMEPLAY_URL: ${{ vars.GAMEPLAY_URL }}
+        run: |
+          python -m src.pipeline \
+            --topic "${{ github.event.inputs.topic }}" \
+            --script "${{ github.event.inputs.custom_script }}" \
+            --voice "${{ github.event.inputs.voice }}" \
+            --chat-id "${{ github.event.inputs.chat_id }}" \
+            --output "output/short.mp4"
+
+      - name: Upload Short artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: youtube-short
+          path: output/short.mp4
+          retention-days: 3
