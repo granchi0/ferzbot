@@ -45,9 +45,17 @@ def _group_words(words: list[WordTiming], max_words: int = 3) -> list[list[WordT
     return groups
 
 
-def _write_ass_file(words: list[WordTiming], ass_path: Path) -> None:
-    """Scrive un file .ass con stile Shorts (testo centrato, parola attiva evidenziata)."""
-    header = """[Script Info]
+def _write_ass_file(
+    words: list[WordTiming],
+    ass_path: Path,
+    fontsize: int = 78,
+    alignment: int = 5,
+    margin_v: int = 240,
+    outline: int = 6,
+    shadow: int = 3,
+) -> None:
+    """Scrive un file .ass con stile Shorts (parola attiva evidenziata)."""
+    header = f"""[Script Info]
 Title: YouTube Shorts Subtitles
 ScriptType: v4.00+
 PlayResX: 1080
@@ -57,7 +65,7 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,DejaVu Sans,78,&H00FFFFFF,&H0000FFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,6,3,5,60,60,240,1
+Style: Default,DejaVu Sans,{fontsize},&H00FFFFFF,&H0000FFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,{outline},{shadow},{alignment},60,60,{margin_v},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -68,6 +76,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     for group in groups:
         for active_idx, active_word in enumerate(group):
             start_t = _format_ass_time(active_word.start)
+            # Evita buchi tra parole dello stesso gruppo
             if active_idx + 1 < len(group):
                 end_t = _format_ass_time(group[active_idx + 1].start)
             else:
@@ -77,6 +86,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             for idx, w in enumerate(group):
                 safe_text = w.text.replace("{", "").replace("}", "")
                 if idx == active_idx:
+                    # Giallo brillante (BGR: 00FFFF) + leggero ingrandimento
                     parts.append(r"{\c&H0000FFFF&\fscx110\fscy110}" + safe_text + r"{\c&H00FFFFFF&\fscx100\fscy100}")
                 else:
                     parts.append(safe_text)
@@ -117,6 +127,7 @@ async def _synthesize_async(
                 )
 
     if not words:
+        # Fallback semplice se il provider TTS non emette WordBoundary
         raw_words = text.split()
         step = 0.35
         words = [
