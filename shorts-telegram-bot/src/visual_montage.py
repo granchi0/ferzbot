@@ -9,7 +9,8 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 from google import genai
 from google.genai import errors
-from src.stock_footage import collect, download, probe, relevance
+from src.stock_footage import search, download, probe, relevance
+import requests
 from src.video_editor import _escape_ffmpeg_filter_path
 
 log=logging.getLogger(__name__)
@@ -34,7 +35,14 @@ def contact_sheet(options):
     sheet.save(buf,format="JPEG",quality=88)
     return buf.getvalue()
 
-def inspect(scene, options):
+def clip_rows(data):
+    if isinstance(data,list):
+        return data
+    if isinstance(data,dict) and isinstance(data.get("clips"),list):
+        return data["clips"]
+    raise ValueError("Formato della verifica visiva non valido")
+
+def inspect(scene, options, context=""):
     key=os.environ.get("GEMINI_API_KEY","")
     if not key:
         raise RuntimeError("GEMINI_API_KEY necessaria per verificare le riprese.")
@@ -42,6 +50,12 @@ def inspect(scene, options):
     sheet=contact_sheet(options)
     prompt=f"""Esamina i fotogrammi iniziale e finale di ogni clip numerata nella tavola.
 La narrazione italiana è: {scene["text"]}
+Contesto completo: {context}
+Metadati delle sorgenti per indice: {json.dumps([{"title":o["item"].get("title",""),"description":o["item"].get("description","")[:350]} for o in options],ensure_ascii=False)}
+Non attribuire immagini a un evento, luogo o periodo se la fonte indica un
+contesto diverso. Per eventi storici rifiuta materiale di altri conflitti o
+epoche quando la frase lo presenterebbe come documentazione dell'evento.
+Per concetti generali sono accettabili immagini illustrative coerenti.
 Approva solo riprese che mostrano davvero il soggetto o un processo direttamente
 pertinente. Rifiuta riprese generiche, contraddittorie, con watermark, loghi,
 scritte sovrapposte, titoli o bande. Valuta anche se il soggetto resta visibile
@@ -61,7 +75,9 @@ relevance va da 0 a 5. Se nessuna clip è adatta restituisci una lista vuota.
             data=json.loads(response.text or "")
             approved=[]
             seen=set()
-            for row in data.get("clips",[]):
+            for row in clip_rows(data):
+                if not isinstance(row,dict):
+                    continue
                 log.warning("Ripresa %s: pulita=%s pertinenza=%s motivo=%s",row.get("index"),row.get("clean"),row.get("relevance"),str(row.get("reason",""))[:160])
                 idx=row.get("index")
                 if type(idx) is not int or not 0<=idx<len(options) or idx in seen:
@@ -102,61 +118,148 @@ def crop_clip(opt, span, target):
         "-i",str(opt["path"]),"-t",f"{span:.3f}","-vf",vf,"-an",
         "-c:v","libx264","-preset","veryfast","-crf","23","-threads","2",str(target)],check=True)
 
-def prepare(scene, candidates, folder, used):
-    options=[]
-    for item in candidates[:9]:
-        if str(item["id"]) in used:
-            continue
+def overlaps(start, end, intervals):
+    return any(start < b - .05 and end > a + .05 for a,b in intervals)
+
+def search_candidates(queries):
+    found={}
+    for query in queries:
+        try:
+            for item in search(query):
+                found[str(item["id"])]=item
+        except (requests.RequestException,ValueError,RuntimeError) as exc:
+            log.warning("Ricerca non disponibile per %s: %s",query,exc)
+    return found
+
+def suggest_queries(scene, context, previous):
+    client=genai.Client(api_key=os.environ["GEMINI_API_KEY"],
+        http_options={"timeout":35000,"retry_options":{"attempts":1}})
+    prompt=f"""Proponi 4 nuove ricerche brevi in inglese per trovare filmati reali
+di pubblico dominio o CC0 che illustrino questa frase italiana.
+Frase: {scene["text"]}
+Contesto della storia: {context}
+Ricerche già tentate: {json.dumps(previous,ensure_ascii=False)}
+Cerca soggetti visibili specifici, luoghi, eventi o oggetti storici pertinenti.
+Usa sinonimi e dettagli visivi direttamente collegati alla frase. Per temi storici
+non suggerire immagini moderne come se fossero documentazione dell'evento.
+Restituisci JSON {{"queries":["..."]}}."""
+    for model in MODELS[:2]:
+        try:
+            response=client.models.generate_content(model=model,contents=prompt,
+                config={"response_mime_type":"application/json","max_output_tokens":400})
+            rows=json.loads(response.text or "").get("queries",[])
+            old={q.lower().strip() for q in previous}
+            result=[]
+            for q in rows:
+                if isinstance(q,str) and 2<=len(q.strip())<=100 and q.lower().strip() not in old:
+                    result.append(q.strip())
+                    old.add(q.lower().strip())
+            return result[:4]
+        except (errors.APIError,ValueError,TypeError,KeyError,TimeoutError,httpx.HTTPError):
+            log.warning("Espansione ricerca non disponibile con %s",model)
+    return []
+
+def prepare(candidates, folder, used, seen):
+    pools=[]
+    for item in candidates:
+        key=str(item["id"])
         try:
             path=download(item,folder/"sources")
             length,w,h=probe(path)
             span=min(7.5,length-.3)
             if span<1.6:
                 continue
-            fractions=(.15,.62) if length>22 else (.22,)
-            for fraction in fractions:
-                start=max(0,(length-span)*fraction)
-                options.append({"item":item,"path":path,"start":start,"span":span,
-                                "width":w,"height":h})
-                if len(options)>=5:
-                    return options
-        except (OSError,ValueError,RuntimeError,subprocess.SubprocessError) as exc:
+            count=min(8,max(1,int((length-.1)//span)))
+            starts=[max(0,(length-span-.1)*(j+.5)/count) for j in range(count)]
+            intervals=used.get(key,[])+seen.get(key,[])
+            options=[{"item":item,"path":path,"start":start,"span":span,
+                      "width":w,"height":h} for start in starts
+                     if not overlaps(start,start+span,intervals)]
+            if options:
+                pools.append(options)
+        except (requests.RequestException,OSError,ValueError,RuntimeError,subprocess.SubprocessError) as exc:
             log.warning("Ripresa non utilizzabile: %s",exc)
-    return options
+    # Prima una ripresa per sorgente, poi intervalli alternativi.
+    return [pool[i] for i in range(8) for pool in pools if i<len(pool)][:5]
+
+def plan_options(approved, seconds, used):
+    occupied={key:list(value) for key,value in used.items()}
+    plan=[]
+    remaining=seconds
+    for opt in sorted(approved,key=lambda o:o["score"],reverse=True):
+        if remaining<=.04:
+            break
+        key=str(opt["item"]["id"])
+        start=opt["start"]
+        span=min(opt["span"],remaining)
+        if overlaps(start,start+span,occupied.get(key,[])):
+            continue
+        plan.append((opt,span))
+        occupied.setdefault(key,[]).append((start,start+span))
+        remaining-=span
+    return plan,remaining
 
 def render_visual(scenes,durations,audio,subtitles,output,folder):
     folder.mkdir(parents=True,exist_ok=True)
-    candidates=collect(scenes)
     cuts=[]
     credits={}
-    used=set()
-    for i,(scene,seconds,items) in enumerate(zip(scenes,durations,candidates)):
-        ranked=sorted(items,key=lambda c:relevance(c,scene),reverse=True)
+    used={}
+    shared={}
+    context=" ".join(scene["text"] for scene in scenes)
+    for i,(scene,seconds) in enumerate(zip(scenes,durations)):
+        queries=list(scene["queries"])
+        found=search_candidates(queries)
+        shared.update(found)
+        found={**shared,**found}
         approved=[]
-        for batch in (ranked[:5],ranked[5:10],ranked[10:18]):
-            options=prepare(scene,batch,folder,used)
-            if not options:
-                continue
-            approved.extend(inspect(scene,options))
-            if sum(o["span"] for o in approved)>=seconds:
-                break
-        if not approved:
-            raise RuntimeError(f"Nessuna ripresa pertinente e pulita per la scena {i+1}")
-        approved.sort(key=lambda o:o["score"],reverse=True)
+        seen={}
+        plan=[]
         remaining=seconds
-        for opt in approved:
-            if remaining<=.04:
+        for attempt in range(4):
+            ranked=sorted(found.values(),key=lambda c:relevance(c,scene),reverse=True)
+            # Ogni verifica registra gli intervalli esaminati per evitare ripetizioni.
+            for batch_start in range(0,min(len(ranked),18),5):
+                batch=ranked[batch_start:batch_start+5]
+                for _ in range(3):
+                    options=prepare(batch,folder,used,seen)
+                    if not options:
+                        break
+                    approved.extend(inspect(scene,options,context))
+                    for opt in options:
+                        key=str(opt["item"]["id"])
+                        seen.setdefault(key,[]).append((opt["start"],opt["start"]+opt["span"]))
+                    plan,remaining=plan_options(approved,seconds,used)
+                    if remaining<=.04:
+                        break
+                if remaining<=.04:
+                    break
+            if remaining<=.04 or attempt==3:
                 break
-            span=min(opt["span"],remaining)
+            if attempt==2:
+                for other in scenes:
+                    if other is not scene:
+                        shared.update(search_candidates(other["queries"]))
+                found.update(shared)
+                continue
+            extra=suggest_queries(scene,context,queries)
+            if not extra:
+                break
+            queries.extend(extra)
+            new_items=search_candidates(extra)
+            shared.update(new_items)
+            found.update(new_items)
+        if remaining>.04:
+            raise RuntimeError(f"Riprese pertinenti e pulite insufficienti per la scena {i+1}. Riprova.")
+        for opt,span in plan:
             target=folder/f"cut_{len(cuts):03d}.mp4"
             crop_clip(opt,span,target)
             cuts.append(target)
             item=opt["item"]
-            used.add(str(item["id"]))
-            credits[str(item["id"])]={k:item.get(k,"") for k in ("title","page","license","artist")}
-            remaining-=span
-        if remaining>.04:
-            raise RuntimeError(f"Riprese pertinenti e pulite insufficienti per la scena {i+1}. Riprova.")
+            key=str(item["id"])
+            used.setdefault(key,[]).append((opt["start"],opt["start"]+span))
+            credits[key]={k:item.get(k,"") for k in ("title","page","license","artist")}
+    if not cuts:
+        raise RuntimeError("Nessuna clip montata")
     listing=folder/"concat.txt"
     listing.write_text("".join("file '"+p.name+"'\n" for p in cuts),encoding="utf-8")
     output.parent.mkdir(parents=True,exist_ok=True)

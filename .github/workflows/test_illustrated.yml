@@ -1,8 +1,5 @@
 name: Test video quality
 on:
-  push:
-    branches:
-      - ferzvideo-quality
   pull_request:
     paths:
       - 'shorts-telegram-bot/**'
@@ -26,17 +23,14 @@ jobs:
       - name: Run tests
         run: python -m unittest discover -s tests -v
       - name: Test stock archive access
-        if: github.event_name == 'push'
         run: python -m tests.check_archive
       - name: Render stock preview
-        if: github.event_name == 'push'
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-        run: PYTHONPATH=. python tests/preview_stock.py
+        run: python -m src.pipeline --topic "un approfondimento sulla prima guerra mondiale" --output output/recovery.mp4
       - name: Upload preview
-        if: github.event_name == 'push'
         uses: actions/upload-artifact@v4
         with:
-          name: quality-preview
-          path: shorts-telegram-bot/output/preview.mp4
+          name: recovery-preview
+          path: shorts-telegram-bot/output/recovery.mp4
           retention-days: 3
