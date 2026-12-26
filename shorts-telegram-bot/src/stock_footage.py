@@ -145,8 +145,6 @@ def collect(scenes):
                         candidates.setdefault(item["id"], item)
             except (requests.RequestException, ValueError, RuntimeError) as exc:
                 errors.append(str(exc))
-            if len(candidates) >= 8:
-                break
             time.sleep(.15)
         if not candidates:
             log.warning("Nessun candidato diretto per la scena: %s",scene["text"][:80])

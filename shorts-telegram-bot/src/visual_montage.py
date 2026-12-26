@@ -13,7 +13,7 @@ from src.stock_footage import collect, download, probe, relevance
 from src.video_editor import _escape_ffmpeg_filter_path
 
 log=logging.getLogger(__name__)
-MODELS=("gemini-3.8-flash","gemini-3.5-flash-lite","gemini-3.1-flash-lite")
+MODELS=("gemini-3.5-flash-lite","gemini-3.1-flash-lite","gemini-3.8-flash")
 
 def frame_at(path, t):
     cmd=["ffmpeg","-v","error","-ss",f"{t:.3f}","-i",str(path),"-frames:v","1",
@@ -38,7 +38,7 @@ def inspect(scene, options):
     key=os.environ.get("GEMINI_API_KEY","")
     if not key:
         raise RuntimeError("GEMINI_API_KEY necessaria per verificare le riprese.")
-    client=genai.Client(api_key=key,http_options={"timeout":60000,"retry_options":{"attempts":1}})
+    client=genai.Client(api_key=key,http_options={"timeout":45000,"retry_options":{"attempts":1}})
     sheet=contact_sheet(options)
     prompt=f"""Esamina i fotogrammi iniziale e finale di ogni clip numerata nella tavola.
 La narrazione italiana è: {scene["text"]}
@@ -48,7 +48,7 @@ scritte sovrapposte, titoli o bande. Valuta anche se il soggetto resta visibile
 in un ritaglio verticale 9:16. Per ogni clip approvata indica il centro
 orizzontale e verticale del soggetto nei due fotogrammi originali in percentuale
 (0-100). Le etichette numerate della tavola sono aggiunte solo per la verifica.
-Restituisci JSON {{"clips":[{{"index":0,"clean":true,"relevance":5,
+Valuta ogni indice, anche quelli rifiutati, e indica un breve reason.\nRestituisci JSON {{"clips":[{{"index":0,"clean":true,"relevance":5,"reason":"...",
 "start_x":50,"start_y":50,"end_x":50,"end_y":50}}]}}.
 relevance va da 0 a 5. Se nessuna clip è adatta restituisci una lista vuota.
 """
@@ -62,6 +62,7 @@ relevance va da 0 a 5. Se nessuna clip è adatta restituisci una lista vuota.
             approved=[]
             seen=set()
             for row in data.get("clips",[]):
+                log.warning("Ripresa %s: pulita=%s pertinenza=%s motivo=%s",row.get("index"),row.get("clean"),row.get("relevance"),str(row.get("reason",""))[:160])
                 idx=row.get("index")
                 if type(idx) is not int or not 0<=idx<len(options) or idx in seen:
                     continue
@@ -109,10 +110,10 @@ def prepare(scene, candidates, folder, used):
         try:
             path=download(item,folder/"sources")
             length,w,h=probe(path)
-            span=min(4.8,length-.3)
+            span=min(7.5,length-.3)
             if span<1.6:
                 continue
-            fractions=(.18,.66) if length>12 else (.22,)
+            fractions=(.15,.62) if length>22 else (.22,)
             for fraction in fractions:
                 start=max(0,(length-span)*fraction)
                 options.append({"item":item,"path":path,"start":start,"span":span,
@@ -132,7 +133,7 @@ def render_visual(scenes,durations,audio,subtitles,output,folder):
     for i,(scene,seconds,items) in enumerate(zip(scenes,durations,candidates)):
         ranked=sorted(items,key=lambda c:relevance(c,scene),reverse=True)
         approved=[]
-        for batch in (ranked[:5],ranked[5:10]):
+        for batch in (ranked[:5],ranked[5:10],ranked[10:18]):
             options=prepare(scene,batch,folder,used)
             if not options:
                 continue
