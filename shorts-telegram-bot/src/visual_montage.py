@@ -42,7 +42,7 @@ def clip_rows(data):
         return data["clips"]
     raise ValueError("Formato della verifica visiva non valido")
 
-def inspect(scene, options):
+def inspect(scene, options, context=""):
     key=os.environ.get("GEMINI_API_KEY","")
     if not key:
         raise RuntimeError("GEMINI_API_KEY necessaria per verificare le riprese.")
@@ -50,6 +50,12 @@ def inspect(scene, options):
     sheet=contact_sheet(options)
     prompt=f"""Esamina i fotogrammi iniziale e finale di ogni clip numerata nella tavola.
 La narrazione italiana è: {scene["text"]}
+Contesto completo: {context}
+Metadati delle sorgenti per indice: {json.dumps([{"title":o["item"].get("title",""),"description":o["item"].get("description","")[:350]} for o in options],ensure_ascii=False)}
+Non attribuire immagini a un evento, luogo o periodo se la fonte indica un
+contesto diverso. Per eventi storici rifiuta materiale di altri conflitti o
+epoche quando la frase lo presenterebbe come documentazione dell'evento.
+Per concetti generali sono accettabili immagini illustrative coerenti.
 Approva solo riprese che mostrano davvero il soggetto o un processo direttamente
 pertinente. Rifiuta riprese generiche, contraddittorie, con watermark, loghi,
 scritte sovrapposte, titoli o bande. Valuta anche se il soggetto resta visibile
@@ -218,7 +224,7 @@ def render_visual(scenes,durations,audio,subtitles,output,folder):
                     options=prepare(batch,folder,used,seen)
                     if not options:
                         break
-                    approved.extend(inspect(scene,options))
+                    approved.extend(inspect(scene,options,context))
                     for opt in options:
                         key=str(opt["item"]["id"])
                         seen.setdefault(key,[]).append((opt["start"],opt["start"]+opt["span"]))
