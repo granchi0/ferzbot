@@ -2,7 +2,7 @@ name: Test illustrated video
 on:
   push:
     branches:
-      - ferzvideo-illustrated
+      - ferzvideo-directed
   pull_request:
     paths:
       - 'shorts-telegram-bot/**'
@@ -27,8 +27,7 @@ jobs:
         run: python -m unittest discover -s tests -v
       - name: Render narrated preview
         if: github.event_name == 'push'
-        run: |
-          python -m src.pipeline --script "La Luna brilla grazie alla luce del Sole. Durante un'eclissi lunare la Terra si trova tra il Sole e la Luna. La luce filtrata dall'atmosfera può colorare la Luna di rosso." --output output/preview.mp4
+        run: PYTHONPATH=. python tests/preview_directed.py
       - name: Upload preview
         if: github.event_name == 'push'
         uses: actions/upload-artifact@v4

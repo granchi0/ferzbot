@@ -5,6 +5,7 @@ import math
 import subprocess
 from PIL import Image
 from src.illustration import ScenePainter, W, H
+from src.scene_art import DirectedPainter
 from src.video_editor import _escape_ffmpeg_filter_path
 
 def render_scenes(scenes, durations, audio_path: Path, ass_path: Path, output_path: Path):
@@ -15,7 +16,8 @@ def render_scenes(scenes, durations, audio_path: Path, ass_path: Path, output_pa
     starts = [0.0]
     for duration in durations:
         starts.append(starts[-1] + duration)
-    painters = [ScenePainter(s, i, len(scenes)) for i,s in enumerate(scenes)]
+    painters = [DirectedPainter(s, i, len(scenes)) if s.get("art") else ScenePainter(s, i, len(scenes))
+                for i,s in enumerate(scenes)]
     ass = _escape_ffmpeg_filter_path(ass_path)
     filters = f"scale=720:1280:flags=bicubic,setsar=1,ass='{ass}'"
     cmd = ["ffmpeg","-v","error","-y","-f","rawvideo","-pix_fmt","rgb24",

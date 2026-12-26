@@ -4,7 +4,7 @@ import json
 import os
 from pathlib import Path
 import requests
-from src.story_generator import generate_plan, custom_plan
+from src.story_generator import generate_plan, custom_plan, illustrate_custom
 from src.scene_audio import synthesize_scenes
 from src.animated_video import render_scenes
 from src.tts_subtitles import DEFAULT_VOICE
@@ -23,8 +23,8 @@ def send_video_to_telegram(video_path: Path, chat_id: str, caption: str) -> None
                 "chat_id": chat_id,
                 "caption": caption[:1024],
                 "supports_streaming": "true",
-                "width": 1080,
-                "height": 1920,
+                "width": 720,
+                "height": 1280,
             },
             files={"video": (video_path.name, video_file, "video/mp4")},
             timeout=180,
@@ -41,9 +41,11 @@ def main():
     parser.add_argument("--output", default="output/short.mp4")
     args = parser.parse_args()
     if args.script.strip():
-        scenes, notes = custom_plan(args.script), []
+        scenes, notes = illustrate_custom(custom_plan(args.script)), []
     else:
         scenes, notes = generate_plan(args.topic)
+    if args.voice == "it-IT-GiuseppeNeural":
+        args.voice = DEFAULT_VOICE
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
     Path(output.parent / "storyboard.json").write_text(
