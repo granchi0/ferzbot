@@ -11,6 +11,7 @@ from urllib.parse import urlparse
 import requests
 from src.story_generator import request_json
 from src.archive_sources import search_archive, categories
+from src.extra_sources import pexels_search, discover_categories
 from src.video_editor import _escape_ffmpeg_filter_path
 
 log = logging.getLogger(__name__)
@@ -95,10 +96,12 @@ def category_files(category):
 @lru_cache(maxsize=256)
 def search(query):
     global _commons_busy
-    results=[]
+    results=pexels_search(query)
+    if len(results)>=3:
+        return results
     if not _commons_busy:
         try:
-            results=search_commons(query)
+            results.extend(search_commons(query))
         except RuntimeError as exc:
             if "too-busy" in str(exc):
                 _commons_busy=True
@@ -108,6 +111,15 @@ def search(query):
     if not results:
         found={}
         for cat in categories(query):
+            try:
+                for item in category_files(cat):
+                    found[item["id"]]=item
+            except (requests.RequestException,ValueError,RuntimeError):
+                continue
+        results=list(found.values())
+    if not results:
+        found={}
+        for cat in discover_categories(query):
             try:
                 for item in category_files(cat):
                     found[item["id"]]=item
@@ -133,8 +145,6 @@ def collect(scenes):
                         candidates.setdefault(item["id"], item)
             except (requests.RequestException, ValueError, RuntimeError) as exc:
                 errors.append(str(exc))
-            if len(candidates) >= 8:
-                break
             time.sleep(.15)
         if not candidates:
             log.warning("Nessun candidato diretto per la scena: %s",scene["text"][:80])
@@ -196,7 +206,7 @@ Scene: """+json.dumps(brief,ensure_ascii=False)+"\nCatalogo: "+json.dumps(catalo
     return result
 
 def video_url(item):
-    if item.get("source") == "archive":
+    if item.get("source") in ("archive","pexels"):
         return item["url"]
     # Le versioni transcodificate riducono i download dei master molto grandi.
     try:
@@ -228,7 +238,7 @@ def download(item, folder):
     if path.exists():
         return path
     url=video_url(item)
-    if urlparse(url).hostname not in ("upload.wikimedia.org", "archive.org"):
+    if item.get("source") != "pexels" and urlparse(url).hostname not in ("upload.wikimedia.org", "archive.org"):
         raise RuntimeError("Host del filmato non riconosciuto")
     size=0
     temp=path.with_suffix(".part")

@@ -21,3 +21,18 @@ Il workflow `clip_youtube.yml` rimane disponibile per le clip di video lunghi. U
 ## Verifiche
 
 Il workflow di test verifica la gestione delle licenze e delle scene. Sul ramo di sviluppo dedicato esegue anche una ricerca nell'archivio e un rendering completo.
+
+## Controllo qualità delle riprese
+
+Il montaggio usa un ritaglio 9:16 a pieno schermo. Gemini esamina due fotogrammi
+per ripresa, valuta la pertinenza e segnala loghi, titoli o watermark visibili.
+Il ritaglio segue il soggetto indicato dalla verifica. Se non ci sono riprese
+approvate, la generazione si interrompe con una notifica quando possibile.
+Il controllo a campione può non rilevare ogni sovrimpressione.
+
+La voce varia ritmo e intonazione per frase. Le pause e i sottotitoli sono
+calcolati sulla durata effettiva dell'audio.
+
+È possibile aggiungere il secret Actions facoltativo `PEXELS_API_KEY` per
+includere la ricerca Pexels. Senza chiave restano disponibili gli archivi
+pubblici. Pexels usa la propria licenza e i dati dell'autore sono in `credits.json`.
