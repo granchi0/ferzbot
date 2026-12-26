@@ -6,7 +6,7 @@ from pathlib import Path
 import requests
 from src.footage_story import generate_footage_plan, custom_footage_plan
 from src.scene_audio import synthesize_scenes
-from src.stock_footage import render_stock
+from src.visual_montage import render_visual
 from src.tts_subtitles import DEFAULT_VOICE
 
 def send_video_to_telegram(video_path: Path, chat_id: str, caption: str) -> None:
@@ -52,7 +52,7 @@ def main():
         json.dumps({"scenes": scenes, "references": notes}, ensure_ascii=False, indent=2),
         encoding="utf-8")
     audio, subtitles, durations = synthesize_scenes(scenes, args.voice, Path("tmp/scene_audio"))
-    credits = render_stock(scenes, durations, audio, subtitles, output, Path("tmp/footage"))
+    credits = render_visual(scenes, durations, audio, subtitles, output, Path("tmp/footage"))
     (output.parent / "credits.json").write_text(json.dumps(credits, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"Video generato: {output}")
     if args.chat_id:

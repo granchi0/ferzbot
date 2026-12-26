@@ -1,8 +1,8 @@
-name: Test stock video
+name: Test video quality
 on:
   push:
     branches:
-      - ferzvideo-footage
+      - ferzvideo-quality
   pull_request:
     paths:
       - 'shorts-telegram-bot/**'
@@ -37,6 +37,6 @@ jobs:
         if: github.event_name == 'push'
         uses: actions/upload-artifact@v4
         with:
-          name: stock-preview
+          name: quality-preview
           path: shorts-telegram-bot/output/preview.mp4
           retention-days: 3

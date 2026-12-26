@@ -2,3 +2,4 @@ google-genai>=1.0.0,<2
 edge-tts>=7.2,<8
 requests>=2.31,<3
 Pillow>=10.4,<13
+httpx>=0.28,<1

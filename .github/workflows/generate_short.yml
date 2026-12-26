@@ -46,6 +46,7 @@ jobs:
       - name: Generate Short video
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           INPUT_TOPIC: ${{ github.event.inputs.topic }}
           INPUT_SCRIPT: ${{ github.event.inputs.custom_script }}
