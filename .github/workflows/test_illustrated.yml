@@ -1,0 +1,38 @@
+name: Test illustrated video
+on:
+  push:
+    branches:
+      - ferzvideo-illustrated
+  pull_request:
+    paths:
+      - 'shorts-telegram-bot/**'
+      - '.github/workflows/**'
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: shorts-telegram-bot
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-dejavu-core
+          pip install -r requirements.txt
+      - name: Run tests
+        run: python -m unittest discover -s tests -v
+      - name: Render narrated preview
+        if: github.event_name == 'push'
+        run: |
+          python -m src.pipeline --script "La Luna brilla grazie alla luce del Sole. Durante un'eclissi lunare la Terra si trova tra il Sole e la Luna. La luce filtrata dall'atmosfera può colorare la Luna di rosso." --output output/preview.mp4
+      - name: Upload preview
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: illustrated-preview
+          path: shorts-telegram-bot/output/preview.mp4
+          retention-days: 3

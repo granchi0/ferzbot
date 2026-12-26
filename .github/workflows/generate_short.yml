@@ -14,7 +14,7 @@ on:
       voice:
         description: "Voce edge-tts"
         required: false
-        default: "it-IT-GiuseppeNeural"
+        default: "it-IT-DiegoNeural"
       chat_id:
         description: "Chat ID Telegram a cui inviare il video"
         required: false
@@ -47,18 +47,23 @@ jobs:
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          GAMEPLAY_URL: ${{ vars.GAMEPLAY_URL }}
+          INPUT_TOPIC: ${{ github.event.inputs.topic }}
+          INPUT_SCRIPT: ${{ github.event.inputs.custom_script }}
+          INPUT_VOICE: ${{ github.event.inputs.voice }}
+          INPUT_CHAT_ID: ${{ github.event.inputs.chat_id }}
         run: |
           python -m src.pipeline \
-            --topic "${{ github.event.inputs.topic }}" \
-            --script "${{ github.event.inputs.custom_script }}" \
-            --voice "${{ github.event.inputs.voice }}" \
-            --chat-id "${{ github.event.inputs.chat_id }}" \
+            --topic "$INPUT_TOPIC" \
+            --script "$INPUT_SCRIPT" \
+            --voice "$INPUT_VOICE" \
+            --chat-id "$INPUT_CHAT_ID" \
             --output "output/short.mp4"
 
       - name: Upload Short artifact
         uses: actions/upload-artifact@v4
         with:
           name: youtube-short
-          path: shorts-telegram-bot/output/short.mp4
+          path: |
+            shorts-telegram-bot/output/short.mp4
+            shorts-telegram-bot/output/storyboard.json
           retention-days: 3

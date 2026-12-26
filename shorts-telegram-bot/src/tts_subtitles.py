@@ -7,7 +7,7 @@ import inspect
 import edge_tts
 
 
-DEFAULT_VOICE = "it-IT-GiuseppeNeural"
+DEFAULT_VOICE = "it-IT-DiegoNeural"
 
 
 @dataclass
@@ -19,14 +19,10 @@ class WordTiming:
 
 def _format_ass_time(seconds: float) -> str:
     """Converte secondi in formato ASS H:MM:SS.cc."""
-    seconds = max(0.0, seconds)
-    hours = int(seconds // 3600)
-    minutes = int((seconds % 3600) // 60)
-    secs = int(seconds % 60)
-    centis = int(round((seconds - int(seconds)) * 100))
-    if centis == 100:
-        secs += 1
-        centis = 0
+    ticks = max(0, round(seconds * 100))
+    hours, ticks = divmod(ticks, 360000)
+    minutes, ticks = divmod(ticks, 6000)
+    secs, centis = divmod(ticks, 100)
     return f"{hours}:{minutes:02d}:{secs:02d}.{centis:02d}"
 
 
@@ -49,7 +45,7 @@ def _write_ass_file(
     words: list[WordTiming],
     ass_path: Path,
     fontsize: int = 78,
-    alignment: int = 5,
+    alignment: int = 2,
     margin_v: int = 240,
     outline: int = 6,
     shadow: int = 3,
@@ -84,14 +80,14 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
             parts: list[str] = []
             for idx, w in enumerate(group):
-                safe_text = w.text.replace("{", "").replace("}", "")
+                safe_text = w.text.replace("{", "").replace("}", "").upper()
                 if idx == active_idx:
                     # Giallo brillante (BGR: 00FFFF) + leggero ingrandimento
                     parts.append(r"{\c&H0000FFFF&\fscx110\fscy110}" + safe_text + r"{\c&H00FFFFFF&\fscx100\fscy100}")
                 else:
                     parts.append(safe_text)
 
-            line = " ".join(parts).upper()
+            line = " ".join(parts)
             events.append(f"Dialogue: 0,{start_t},{end_t},Default,,0,0,0,,{line}")
 
     ass_path.write_text(header + "\n".join(events) + "\n", encoding="utf-8")
