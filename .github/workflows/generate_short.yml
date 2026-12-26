@@ -67,3 +67,9 @@ jobs:
             shorts-telegram-bot/output/short.mp4
             shorts-telegram-bot/output/storyboard.json
           retention-days: 3
+      - name: Notify Telegram on failure
+        if: failure() && github.event.inputs.chat_id != ''
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          INPUT_CHAT_ID: ${{ github.event.inputs.chat_id }}
+        run: python -m src.notify_failure
