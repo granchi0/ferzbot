@@ -66,6 +66,7 @@ jobs:
           path: |
             shorts-telegram-bot/output/short.mp4
             shorts-telegram-bot/output/storyboard.json
+            shorts-telegram-bot/output/credits.json
           retention-days: 3
       - name: Notify Telegram on failure
         if: failure() && github.event.inputs.chat_id != ''

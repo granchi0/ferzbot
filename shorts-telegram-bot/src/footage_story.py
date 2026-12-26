@@ -1,0 +1,68 @@
+"""Sceneggiatura e ricerca visiva per un montaggio di filmati reali."""
+import json
+import re
+from src.story_generator import request_json, research_notes, custom_plan
+
+def validate_scenes(data, originals=None):
+    rows = data.get("scenes", [])
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 10:
+        raise ValueError("Scene non valide")
+    if originals is not None and len(rows) != len(originals):
+        raise ValueError("Numero scene non corrispondente")
+    result=[]
+    for i, row in enumerate(rows):
+        text = originals[i]["text"] if originals is not None else str(row.get("text","")).strip()
+        queries = row.get("queries", [])
+        if not text or len(text)>500 or not isinstance(queries,list) or not 2 <= len(queries) <= 4:
+            raise ValueError("Scena o ricerche non valide")
+        queries = [str(q).strip()[:100] for q in queries]
+        if any(not q for q in queries):
+            raise ValueError("Ricerca vuota")
+        result.append({"text": text, "queries": queries})
+    if originals is None:
+        count = len(" ".join(s["text"] for s in result).split())
+        if not 75 <= count <= 165 or not 4 <= len(result) <= 8:
+            raise ValueError("Durata della storia non valida")
+    return result
+
+SEARCH_GUIDANCE = """
+Per ogni scena proponi 2-4 ricerche brevi in inglese per trovare filmati reali
+riutilizzabili in un archivio video. Usa soggetti, luoghi, fenomeni e azioni
+visibili specifici. Le ricerche alternative devono essere pertinenti alla stessa
+frase e possibilmente mostrare dettagli diversi. Evita concetti astratti e
+parole come stock footage. Alterna panoramiche, dettagli e processi osservabili.
+Restituisci JSON con scenes, ogni elemento con text e queries (lista di stringhe).
+"""
+
+def generate_footage_plan(topic):
+    notes = research_notes(topic)
+    prompt=f"""Scrivi uno Short divulgativo italiano sul tema {topic}.
+Contesto accademico facoltativo, da valutare criticamente
+{json.dumps(notes,ensure_ascii=False)}
+Crea 4-8 scene, 85-145 parole. Apri con un fatto concreto, sviluppa meccanismi,
+esempi e dettagli interessanti, chiudi con una conclusione utile. Evita riempitivi,
+numeri e citazioni inventati. Puoi citare per nome un autore pertinente con una
+parafrasi accurata. Niente URL, bibliografie o enciclopedie nella voce.
+{SEARCH_GUIDANCE}
+"""
+    def validate_topic(data):
+        scenes=validate_scenes(data)
+        stop={"come","cosa","sono","della","delle","degli","dello","nella","perche",
+              "perché","funzionano","funziona","sul","sui","sulle","una","uno","dei","del"}
+        def stems(value):
+            return {w[:5] for w in re.findall(r"[a-zà-ÿ]{3,}",value.lower()) if w not in stop}
+        topic_terms=stems(topic)
+        story_terms=stems(" ".join(s["text"] for s in scenes))
+        if topic_terms and not topic_terms.intersection(story_terms):
+            raise ValueError("La narrazione non corrisponde al tema richiesto")
+        return scenes
+    return request_json(prompt, validate_topic), notes
+
+def custom_footage_plan(text):
+    originals=custom_plan(text)
+    prompt=f"""Prepara ricerche visive per questi segmenti di narrazione italiana.
+Non modificare il testo. Mantieni ordine e numero dei segmenti.
+Segmenti {json.dumps([s["text"] for s in originals],ensure_ascii=False)}
+{SEARCH_GUIDANCE}
+"""
+    return request_json(prompt, lambda data: validate_scenes(data, originals))
