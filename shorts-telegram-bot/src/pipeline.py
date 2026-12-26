@@ -4,9 +4,9 @@ import json
 import os
 from pathlib import Path
 import requests
-from src.story_generator import generate_plan, custom_plan, illustrate_custom
+from src.footage_story import generate_footage_plan, custom_footage_plan
 from src.scene_audio import synthesize_scenes
-from src.animated_video import render_scenes
+from src.stock_footage import render_stock
 from src.tts_subtitles import DEFAULT_VOICE
 
 def send_video_to_telegram(video_path: Path, chat_id: str, caption: str) -> None:
@@ -33,7 +33,7 @@ def send_video_to_telegram(video_path: Path, chat_id: str, caption: str) -> None
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Genera uno Short illustrato.")
+    parser = argparse.ArgumentParser(description="Genera uno Short con filmati di repertorio.")
     parser.add_argument("--topic", default="una curiosità sullo spazio")
     parser.add_argument("--script", default="")
     parser.add_argument("--voice", default=DEFAULT_VOICE)
@@ -41,9 +41,9 @@ def main():
     parser.add_argument("--output", default="output/short.mp4")
     args = parser.parse_args()
     if args.script.strip():
-        scenes, notes = illustrate_custom(custom_plan(args.script)), []
+        scenes, notes = custom_footage_plan(args.script), []
     else:
-        scenes, notes = generate_plan(args.topic)
+        scenes, notes = generate_footage_plan(args.topic)
     if args.voice == "it-IT-GiuseppeNeural":
         args.voice = DEFAULT_VOICE
     output = Path(args.output)
@@ -52,10 +52,11 @@ def main():
         json.dumps({"scenes": scenes, "references": notes}, ensure_ascii=False, indent=2),
         encoding="utf-8")
     audio, subtitles, durations = synthesize_scenes(scenes, args.voice, Path("tmp/scene_audio"))
-    render_scenes(scenes, durations, audio, subtitles, output)
+    credits = render_stock(scenes, durations, audio, subtitles, output, Path("tmp/footage"))
+    (output.parent / "credits.json").write_text(json.dumps(credits, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"Video generato: {output}")
     if args.chat_id:
-        send_video_to_telegram(output, args.chat_id, "Il tuo video illustrato è pronto.")
+        send_video_to_telegram(output, args.chat_id, "Il tuo video è pronto.")
 
 if __name__ == "__main__":
     main()

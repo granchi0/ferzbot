@@ -1,0 +1,241 @@
+"""Ricerca e montaggio di filmati CC0 o di pubblico dominio da Wikimedia Commons."""
+import html
+import json
+import logging
+import re
+import subprocess
+import time
+from pathlib import Path
+from urllib.parse import urlparse
+import requests
+from src.story_generator import request_json
+from src.video_editor import _escape_ffmpeg_filter_path
+
+log = logging.getLogger(__name__)
+API = "https://commons.wikimedia.org/w/api.php"
+HEADERS = {"User-Agent": "FerzVideo/3.0 (https://github.com/granchi0/ferzbot)"}
+MAX_BYTES = 160 * 1024 * 1024
+
+def plain(value):
+    return " ".join(html.unescape(re.sub(r"<[^>]*>", " ", str(value))).split())
+
+def license_ok(meta):
+    def val(key):
+        return plain(meta.get(key, {}).get("value", "")).lower()
+    lic, short, url = val("License"), val("LicenseShortName"), val("LicenseUrl")
+    if "by" in lic or "share" in short or "cc by" in short or "gfdl" in lic:
+        return False
+    return (lic in ("cc-zero", "cc0", "pd", "pd-self", "pd-release")
+            or lic.startswith("pd-usgov")
+            or lic.startswith("pd-old-100")
+            or short in ("cc0", "cc0 1.0", "public domain")
+            or "creativecommons.org/publicdomain/zero/" in url)
+
+def api(params):
+    r = requests.get(API, params={"format": "json", "formatversion": 2, **params},
+                     headers=HEADERS, timeout=30)
+    r.raise_for_status()
+    data = r.json()
+    if "error" in data:
+        raise RuntimeError("Errore archivio video: " + plain(data["error"].get("code", "")))
+    return data
+
+def search(query):
+    data = api({"action": "query", "generator": "search",
+                "gsrsearch": query + " filetype:video", "gsrnamespace": 6, "gsrlimit": 15,
+                "prop": "imageinfo", "iiprop": "url|size|mime|extmetadata",
+                "iiextmetadatalanguage": "en"})
+    pages = data.get("query", {}).get("pages", [])
+    results=[]
+    for page in sorted(pages, key=lambda p: p.get("index", 999)):
+        info = (page.get("imageinfo") or [{}])[0]
+        mime = info.get("mime", "")
+        if not (mime.startswith("video/") or mime in ("application/ogg", "application/x-ogv")):
+            continue
+        meta = info.get("extmetadata", {})
+        if not license_ok(meta):
+            continue
+        desc = plain(meta.get("ImageDescription", {}).get("value", ""))[:500]
+        results.append({"id": page["pageid"], "title": page["title"],
+            "description": desc, "url": info.get("url", ""),
+            "page": info.get("descriptionurl", ""),
+            "license": plain(meta.get("LicenseShortName", {}).get("value", "")),
+            "artist": plain(meta.get("Artist", {}).get("value", ""))[:160]})
+    return results
+
+def collect(scenes):
+    all_candidates=[]
+    for scene in scenes:
+        candidates={}
+        errors=[]
+        for query in scene["queries"]:
+            try:
+                for item in search(query):
+                    candidates.setdefault(item["id"], item)
+            except (requests.RequestException, ValueError, RuntimeError) as exc:
+                errors.append(str(exc))
+            time.sleep(.25)
+        if not candidates:
+            detail = " Archivio non raggiungibile." if errors else ""
+            raise RuntimeError("Nessun filmato di pubblico dominio o CC0 per: "
+                               + scene["text"][:100] + detail)
+        all_candidates.append(list(candidates.values())[:18])
+    return all_candidates
+
+def choose(scenes, candidates):
+    brief = [{"scene": s["text"], "candidates": [
+        {"id": c["id"], "title": c["title"], "description": c["description"]}
+        for c in options]} for s,options in zip(scenes,candidates)]
+    prompt = """Seleziona filmati reali pertinenti al parlato italiano.
+Per ogni scena scegli da 1 a 3 ID tra i candidati, in ordine di pertinenza.
+Preferisci azioni e dettagli concreti visibili. Escludi riprese che contraddicono
+il testo, file con titoli vaghi e ripetizioni tra scene. Se nessuno è pertinente
+restituisci una lista vuota per quella scena. Non inventare ID.
+Restituisci JSON {"selections":[[123,456],[789]]} nello stesso ordine.
+Dati dei candidati:
+""" + json.dumps(brief, ensure_ascii=False)
+    def validate(data):
+        selections = data.get("selections")
+        if not isinstance(selections, list) or len(selections) != len(scenes):
+            raise ValueError("Selezione non valida")
+        out=[]
+        for ids, options in zip(selections, candidates):
+            lookup={c["id"]:c for c in options}
+            if not isinstance(ids,list) or not 1 <= len(ids) <= 3 or any(i not in lookup for i in ids):
+                raise ValueError("Nessun filmato pertinente per una scena")
+            out.append([lookup[i] for i in dict.fromkeys(ids)])
+        return out
+    return request_json(prompt, validate)
+
+def video_url(item):
+    # Le versioni transcodificate riducono i download dei master molto grandi.
+    data=api({"action":"query","pageids":str(item["id"]),"prop":"videoinfo",
+              "viprop":"derivatives"})
+    pages=data.get("query", {}).get("pages", [])
+    info=(pages[0].get("videoinfo") or [{}])[0] if pages else {}
+    derivatives=info.get("derivatives", [])
+    options=[]
+    for d in derivatives:
+        if not d.get("type", "").startswith("video/") or not d.get("src"):
+            continue
+        try:
+            height=int(d.get("height",0))
+            width=int(d.get("width",0))
+        except (ValueError,TypeError):
+            continue
+        if height >= 360 and width >= 360:
+            options.append((abs(height-720), d["src"]))
+    return min(options)[1] if options else item["url"]
+
+def download(item, folder):
+    folder.mkdir(parents=True,exist_ok=True)
+    path=folder / (str(item["id"])+".media")
+    if path.exists():
+        return path
+    url=video_url(item)
+    if urlparse(url).hostname != "upload.wikimedia.org":
+        raise RuntimeError("Host del filmato non riconosciuto")
+    size=0
+    temp=path.with_suffix(".part")
+    try:
+        with requests.get(url, headers=HEADERS, stream=True, timeout=(20,90)) as r:
+            r.raise_for_status()
+            with temp.open("wb") as out:
+                for chunk in r.iter_content(1024*1024):
+                    size += len(chunk)
+                    if size > MAX_BYTES:
+                        raise RuntimeError("Filmato troppo grande")
+                    out.write(chunk)
+        temp.replace(path)
+    finally:
+        if temp.exists():
+            temp.unlink()
+    return path
+
+def probe(path):
+    r=subprocess.run(["ffprobe","-v","error","-show_streams","-show_format",
+                      "-of","json",str(path)],capture_output=True,text=True,check=True)
+    data=json.loads(r.stdout)
+    stream=next((s for s in data["streams"] if s.get("codec_type")=="video"),None)
+    if not stream:
+        raise RuntimeError("Il file non contiene un video")
+    duration=float(data["format"].get("duration") or stream.get("duration") or 0)
+    if duration < 2:
+        raise RuntimeError("Filmato troppo breve")
+    return duration, int(stream["width"]), int(stream["height"])
+
+def cut_clip(source, start, duration, target, width, height):
+    if width/height > 1.25:
+        # Mantiene visibile l'inquadratura orizzontale su uno sfondo sfocato.
+        vf=("[0:v]split=2[bg][fg];"
+            "[bg]scale=180:320:force_original_aspect_ratio=increase,"
+            "crop=180:320,gblur=sigma=12,scale=720:1280[blur];"
+            "[fg]scale=720:1100:force_original_aspect_ratio=decrease,"
+            "setsar=1[front];[blur][front]overlay=(W-w)/2:(H-h)/2,fps=24,format=yuv420p[out]")
+        filters=["-filter_complex",vf,"-map","[out]"]
+    else:
+        vf=("scale=720:1280:force_original_aspect_ratio=increase,"
+            "crop=720:1280,setsar=1,fps=24,format=yuv420p")
+        filters=["-vf",vf,"-map","0:v:0"]
+    subprocess.run(["ffmpeg","-v","error","-y","-filter_complex_threads","1","-ss",f"{start:.3f}","-i",str(source),
+                    "-t",f"{duration:.3f}",*filters,"-an","-c:v","libx264",
+                    "-preset","veryfast","-crf","23","-threads","2",str(target)],check=True)
+
+def render_stock(scenes, durations, audio, subtitles, output, folder):
+    candidates=collect(scenes)
+    selected=choose(scenes,candidates)
+    folder.mkdir(parents=True,exist_ok=True)
+    cuts=[]
+    credits={}
+    used={}
+    for scene_index,(options,seconds) in enumerate(zip(selected,durations)):
+        sources=[]
+        for item in options:
+            try:
+                path=download(item,folder/"sources")
+                length,w,h=probe(path)
+                sources.append((item,path,length,w,h))
+                if sum(max(0,s[2]-.2) for s in sources) >= seconds and len(sources) >= min(2,len(options)):
+                    break
+            except (requests.RequestException,RuntimeError,ValueError,subprocess.CalledProcessError) as exc:
+                log.warning("Filmato %s non disponibile: %s",item["id"],exc)
+        remaining=seconds
+        position=0
+        while remaining > .04:
+            desired=min(4.5,remaining)
+            chosen=None
+            for j in range(len(sources)):
+                src=sources[(position+j)%len(sources)]
+                item,path,length,w,h=src
+                cursor=used.get(item["id"],0.0)
+                available=length-cursor-.12
+                if available >= desired:
+                    chosen=(src,cursor,desired)
+                    position=(position+j+1)%len(sources)
+                    break
+            if chosen is None:
+                # Usa anche la parte residua di un filmato breve.
+                possible=[(s,used.get(s[0]["id"],0.0),s[2]-used.get(s[0]["id"],0.0)-.12) for s in sources]
+                possible=[p for p in possible if p[2]>=min(1.0,remaining)]
+                if not possible:
+                    raise RuntimeError("Filmati pertinenti insufficienti per la scena " + str(scene_index+1))
+                src,cursor,available=max(possible,key=lambda p:p[2])
+                chosen=(src,cursor,min(desired,available))
+            (item,path,length,w,h),start,span=chosen
+            target=folder / f"cut_{len(cuts):03d}.mp4"
+            cut_clip(path,start,span,target,w,h)
+            cuts.append(target)
+            used[item["id"]]=start+span
+            credits[item["id"]]={k:item[k] for k in ("title","page","license","artist")}
+            remaining-=span
+    if not cuts:
+        raise RuntimeError("Nessuna clip montata")
+    listing=folder/"concat.txt"
+    listing.write_text("".join("file '" + p.name + "'\n" for p in cuts),encoding="utf-8")
+    output.parent.mkdir(parents=True,exist_ok=True)
+    ass=_escape_ffmpeg_filter_path(subtitles)
+    subprocess.run(["ffmpeg","-v","error","-y","-f","concat","-safe","0","-i",str(listing),
+                    "-i",str(audio),"-vf",f"tpad=stop_mode=clone:stop_duration=1,ass='{ass}'","-map","0:v:0","-map","1:a:0",
+                    "-c:v","libx264","-preset","veryfast","-crf","23","-pix_fmt","yuv420p",
+                    "-c:a","aac","-b:a","128k","-movflags","+faststart","-shortest",str(output)],check=True)
+    return list(credits.values())
