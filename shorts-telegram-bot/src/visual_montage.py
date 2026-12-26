@@ -35,6 +35,13 @@ def contact_sheet(options):
     sheet.save(buf,format="JPEG",quality=88)
     return buf.getvalue()
 
+def clip_rows(data):
+    if isinstance(data,list):
+        return data
+    if isinstance(data,dict) and isinstance(data.get("clips"),list):
+        return data["clips"]
+    raise ValueError("Formato della verifica visiva non valido")
+
 def inspect(scene, options):
     key=os.environ.get("GEMINI_API_KEY","")
     if not key:
@@ -62,7 +69,9 @@ relevance va da 0 a 5. Se nessuna clip è adatta restituisci una lista vuota.
             data=json.loads(response.text or "")
             approved=[]
             seen=set()
-            for row in data.get("clips",[]):
+            for row in clip_rows(data):
+                if not isinstance(row,dict):
+                    continue
                 log.warning("Ripresa %s: pulita=%s pertinenza=%s motivo=%s",row.get("index"),row.get("clean"),row.get("relevance"),str(row.get("reason",""))[:160])
                 idx=row.get("index")
                 if type(idx) is not int or not 0<=idx<len(options) or idx in seen:

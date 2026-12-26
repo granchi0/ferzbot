@@ -1,8 +1,5 @@
 name: Test video quality
 on:
-  push:
-    branches:
-      - ferzvideo-recovery
   pull_request:
     paths:
       - 'shorts-telegram-bot/**'

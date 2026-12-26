@@ -1,10 +1,17 @@
 import unittest
-from src.visual_montage import overlaps, plan_options
+from src.visual_montage import overlaps, plan_options, clip_rows
 
 def option(key,start,span,score=5):
     return {"item":{"id":key},"start":start,"span":span,"score":score}
 
 class IntervalTests(unittest.TestCase):
+    def test_json_formats(self):
+        rows=[{"index":0}]
+        self.assertEqual(clip_rows(rows),rows)
+        self.assertEqual(clip_rows({"clips":rows}),rows)
+        with self.assertRaises(ValueError):
+            clip_rows("invalid")
+
     def test_overlap(self):
         self.assertTrue(overlaps(2,5,[(4,7)]))
         self.assertFalse(overlaps(7,9,[(4,7)]))
