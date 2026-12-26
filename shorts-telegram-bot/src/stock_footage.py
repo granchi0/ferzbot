@@ -9,6 +9,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 import requests
 from src.story_generator import request_json
+from src.archive_sources import search_archive, categories
 from src.video_editor import _escape_ffmpeg_filter_path
 
 log = logging.getLogger(__name__)
@@ -40,7 +41,7 @@ def api(params):
         raise RuntimeError("Errore archivio video: " + plain(data["error"].get("code", "")))
     return data
 
-def search(query):
+def search_commons(query):
     data = api({"action": "query", "generator": "search",
                 "gsrsearch": query + " filetype:video", "gsrnamespace": 6, "gsrlimit": 15,
                 "prop": "imageinfo", "iiprop": "url|size|mime|extmetadata",
@@ -61,6 +62,61 @@ def search(query):
             "page": info.get("descriptionurl", ""),
             "license": plain(meta.get("LicenseShortName", {}).get("value", "")),
             "artist": plain(meta.get("Artist", {}).get("value", ""))[:160]})
+    return results
+
+_commons_busy=False
+_category_cache={}
+
+def category_files(category):
+    if category in _category_cache:
+        return _category_cache[category]
+    data=api({"action":"query","list":"categorymembers","cmtitle":"Category:"+category,
+              "cmtype":"file","cmlimit":30})
+    ids=[p["pageid"] for p in data.get("query",{}).get("categorymembers",[])
+         if p["title"].lower().endswith((".webm",".ogv",".mp4",".mpeg"))]
+    result=[]
+    if ids:
+        data=api({"action":"query","pageids":"|".join(map(str,ids)),"prop":"imageinfo",
+                  "iiprop":"url|size|mime|extmetadata","iiextmetadatalanguage":"en"})
+        for page in data.get("query",{}).get("pages",[]):
+            info=(page.get("imageinfo") or [{}])[0]
+            meta=info.get("extmetadata",{})
+            if not info.get("mime","").startswith("video/") or not license_ok(meta):
+                continue
+            result.append({"id":page["pageid"],"title":page["title"],
+                "description":plain(meta.get("ImageDescription",{}).get("value",""))[:500],
+                "url":info.get("url",""),"page":info.get("descriptionurl",""),
+                "license":plain(meta.get("LicenseShortName",{}).get("value","")),
+                "artist":plain(meta.get("Artist",{}).get("value",""))[:160]})
+    _category_cache[category]=result
+    return result
+
+def search(query):
+    global _commons_busy
+    results=[]
+    if not _commons_busy:
+        try:
+            results=search_commons(query)
+        except RuntimeError as exc:
+            if "too-busy" in str(exc):
+                _commons_busy=True
+            log.warning("Ricerca Commons non disponibile: %s",exc)
+        except (requests.RequestException,ValueError):
+            _commons_busy=True
+    if not results:
+        found={}
+        for cat in categories(query):
+            try:
+                for item in category_files(cat):
+                    found[item["id"]]=item
+            except (requests.RequestException,ValueError,RuntimeError):
+                continue
+        results=list(found.values())
+    if not results:
+        try:
+            results=search_archive(query)
+        except (requests.RequestException,ValueError):
+            log.warning("Ricerca Internet Archive non disponibile")
     return results
 
 def collect(scenes):
@@ -108,6 +164,8 @@ Dati dei candidati:
     return request_json(prompt, validate)
 
 def video_url(item):
+    if item.get("source") == "archive":
+        return item["url"]
     # Le versioni transcodificate riducono i download dei master molto grandi.
     data=api({"action":"query","pageids":str(item["id"]),"prop":"videoinfo",
               "viprop":"derivatives"})
@@ -129,11 +187,13 @@ def video_url(item):
 
 def download(item, folder):
     folder.mkdir(parents=True,exist_ok=True)
-    path=folder / (str(item["id"])+".media")
+    import hashlib
+    filename=hashlib.sha256(str(item["id"]).encode()).hexdigest()
+    path=folder / (filename+".media")
     if path.exists():
         return path
     url=video_url(item)
-    if urlparse(url).hostname != "upload.wikimedia.org":
+    if urlparse(url).hostname not in ("upload.wikimedia.org", "archive.org"):
         raise RuntimeError("Host del filmato non riconosciuto")
     size=0
     temp=path.with_suffix(".part")
