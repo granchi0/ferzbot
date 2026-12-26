@@ -5,6 +5,7 @@ import logging
 import re
 import subprocess
 import time
+from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlparse
 import requests
@@ -91,6 +92,7 @@ def category_files(category):
     _category_cache[category]=result
     return result
 
+@lru_cache(maxsize=256)
 def search(query):
     global _commons_busy
     results=[]
@@ -131,12 +133,14 @@ def collect(scenes):
                         candidates.setdefault(item["id"], item)
             except (requests.RequestException, ValueError, RuntimeError) as exc:
                 errors.append(str(exc))
-            time.sleep(.25)
+            if len(candidates) >= 8:
+                break
+            time.sleep(.15)
         if not candidates:
-            detail = " Archivio non raggiungibile." if errors else ""
-            raise RuntimeError("Nessun filmato di pubblico dominio o CC0 per: "
-                               + scene["text"][:100] + detail)
+            log.warning("Nessun candidato diretto per la scena: %s",scene["text"][:80])
         all_candidates.append(sorted(candidates.values(), key=lambda c: relevance(c,scene), reverse=True)[:18])
+    if not any(all_candidates):
+        raise RuntimeError("Nessun filmato di pubblico dominio o CC0 trovato per il tema.")
     return all_candidates
 
 def relevance(item, scene):

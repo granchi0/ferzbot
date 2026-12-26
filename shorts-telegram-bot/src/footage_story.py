@@ -1,5 +1,6 @@
 """Sceneggiatura e ricerca visiva per un montaggio di filmati reali."""
 import json
+import re
 from src.story_generator import request_json, research_notes, custom_plan
 
 def validate_scenes(data, originals=None):
@@ -44,7 +45,18 @@ numeri e citazioni inventati. Puoi citare per nome un autore pertinente con una
 parafrasi accurata. Niente URL, bibliografie o enciclopedie nella voce.
 {SEARCH_GUIDANCE}
 """
-    return request_json(prompt, validate_scenes), notes
+    def validate_topic(data):
+        scenes=validate_scenes(data)
+        stop={"come","cosa","sono","della","delle","degli","dello","nella","perche",
+              "perché","funzionano","funziona","sul","sui","sulle","una","uno","dei","del"}
+        def stems(value):
+            return {w[:5] for w in re.findall(r"[a-zà-ÿ]{3,}",value.lower()) if w not in stop}
+        topic_terms=stems(topic)
+        story_terms=stems(" ".join(s["text"] for s in scenes))
+        if topic_terms and not topic_terms.intersection(story_terms):
+            raise ValueError("La narrazione non corrisponde al tema richiesto")
+        return scenes
+    return request_json(prompt, validate_topic), notes
 
 def custom_footage_plan(text):
     originals=custom_plan(text)
