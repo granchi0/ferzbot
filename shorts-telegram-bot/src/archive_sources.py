@@ -21,52 +21,53 @@ def archive_license(meta):
         return "Public domain"
     return ""
 
+def archive_item(doc):
+    ident=doc.get("identifier","")
+    if not re.fullmatch(r"[a-zA-Z0-9_.-]+",ident):
+        return None
+    try:
+        res=requests.get("https://archive.org/metadata/"+ident,headers=HEADERS,timeout=10)
+        res.raise_for_status()
+        data=res.json()
+        meta=data.get("metadata",{})
+        lic=archive_license(meta)
+        if not lic:
+            return None
+        files=[]
+        for file in data.get("files",[]):
+            name=file.get("name","")
+            if not name.lower().endswith(".mp4"):
+                continue
+            try:
+                size=int(file.get("size",0))
+            except (ValueError,TypeError):
+                continue
+            if 0 < size <= MAX_BYTES:
+                files.append((abs(size-45*1024*1024),name))
+        if not files:
+            return None
+        name=min(files)[1]
+        return {"id":"ia:"+ident,"title":clean(meta.get("title",doc.get("title",ident))),
+            "description":clean(meta.get("description",""))[:500],
+            "url":"https://archive.org/download/"+ident+"/"+quote(name,safe="/"),
+            "page":"https://archive.org/details/"+ident,"license":lic,
+            "artist":clean(meta.get("creator",""))[:160],"source":"archive"}
+    except (requests.RequestException,ValueError,TypeError):
+        return None
+
 def search_archive(query):
+    from concurrent.futures import ThreadPoolExecutor
     words=re.findall(r"[a-zA-Z0-9]+",query.lower())[:5]
     if not words:
         return []
     q="mediatype:movies AND ("+" AND ".join(words)+")"
     r=requests.get("https://archive.org/advancedsearch.php",
-        params={"q":q,"fl[]":["identifier","title"],"rows":12,"output":"json"},
-        headers=HEADERS,timeout=25)
+        params={"q":q,"fl[]":["identifier","title"],"rows":6,"output":"json"},
+        headers=HEADERS,timeout=10)
     r.raise_for_status()
-    results=[]
-    for doc in r.json().get("response",{}).get("docs",[]):
-        ident=doc.get("identifier","")
-        if not re.fullmatch(r"[a-zA-Z0-9_.-]+",ident):
-            continue
-        try:
-            res=requests.get("https://archive.org/metadata/"+ident,headers=HEADERS,timeout=20)
-            res.raise_for_status()
-            data=res.json()
-            meta=data.get("metadata",{})
-            lic=archive_license(meta)
-            if not lic:
-                continue
-            files=[]
-            for file in data.get("files",[]):
-                name=file.get("name","")
-                if not name.lower().endswith(".mp4"):
-                    continue
-                try:
-                    size=int(file.get("size",0))
-                except (ValueError,TypeError):
-                    continue
-                if 0 < size <= MAX_BYTES:
-                    files.append((abs(size-45*1024*1024),name))
-            if not files:
-                continue
-            name=min(files)[1]
-            results.append({"id":"ia:"+ident,"title":clean(meta.get("title",doc.get("title",ident))),
-                "description":clean(meta.get("description",""))[:500],
-                "url":"https://archive.org/download/"+ident+"/"+quote(name,safe="/"),
-                "page":"https://archive.org/details/"+ident,"license":lic,
-                "artist":clean(meta.get("creator",""))[:160],"source":"archive"})
-        except (requests.RequestException,ValueError,TypeError):
-            continue
-        if len(results)>=8:
-            break
-    return results
+    docs=r.json().get("response",{}).get("docs",[])
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        return [item for item in executor.map(archive_item,docs) if item]
 
 CATEGORIES=[
     (r"volcan|lava|eruption|magma",["Videos of volcanic eruptions","Videos of volcanoes"]),

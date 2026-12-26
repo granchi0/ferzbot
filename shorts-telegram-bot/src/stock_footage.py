@@ -127,7 +127,8 @@ def collect(scenes):
         for query in scene["queries"]:
             try:
                 for item in search(query):
-                    candidates.setdefault(item["id"], item)
+                    if not re.search(r"\b(labels|watermark|logo)\b",item["title"],re.I):
+                        candidates.setdefault(item["id"], item)
             except (requests.RequestException, ValueError, RuntimeError) as exc:
                 errors.append(str(exc))
             time.sleep(.25)
@@ -135,40 +136,70 @@ def collect(scenes):
             detail = " Archivio non raggiungibile." if errors else ""
             raise RuntimeError("Nessun filmato di pubblico dominio o CC0 per: "
                                + scene["text"][:100] + detail)
-        all_candidates.append(list(candidates.values())[:18])
+        all_candidates.append(sorted(candidates.values(), key=lambda c: relevance(c,scene), reverse=True)[:18])
     return all_candidates
 
+def relevance(item, scene):
+    stop={"video","footage","scene","view","shot","close","wide","with","from","the","and","over"}
+    def terms(text):
+        return {w[:5] for w in re.findall(r"[a-zA-Z]{4,}",text.lower()) if w not in stop}
+    wanted=terms(" ".join(scene["queries"]))
+    title=terms(item["title"])
+    desc=terms(item.get("description",""))
+    score=3*len(wanted & title)+len(wanted & desc)
+    if re.search(r"\b(labels|watermark|logo)\b",item["title"],re.I):
+        score-=10
+    return score
+
 def choose(scenes, candidates):
-    brief = [{"scene": s["text"], "candidates": [
-        {"id": c["id"], "title": c["title"], "description": c["description"]}
-        for c in options]} for s,options in zip(scenes,candidates)]
-    prompt = """Seleziona filmati reali pertinenti al parlato italiano.
-Per ogni scena scegli da 1 a 3 ID tra i candidati, in ordine di pertinenza.
-Preferisci azioni e dettagli concreti visibili. Escludi riprese che contraddicono
-il testo, file con titoli vaghi e ripetizioni tra scene. Se nessuno è pertinente
-restituisci una lista vuota per quella scena. Non inventare ID.
-Restituisci JSON {"selections":[[123,456],[789]]} nello stesso ordine.
-Dati dei candidati:
-""" + json.dumps(brief, ensure_ascii=False)
+    pool={}
+    # Conserva candidati provenienti da scene vicine come possibili inquadrature.
+    for rank in range(8):
+        for options in candidates:
+            if rank < len(options):
+                item=options[rank]
+                pool.setdefault(str(item["id"]),item)
+    items=list(pool.values())[:60]
+    brief=[{"text":s["text"],"queries":s["queries"]} for s in scenes]
+    catalog=[{"index":i,"title":c["title"],"description":c.get("description","")[:250]}
+             for i,c in enumerate(items)]
+    prompt="""Seleziona inquadrature di repertorio coerenti con ogni frase.
+Puoi usare qualsiasi indice del catalogo per qualsiasi scena. Preferisci soggetti
+visibili pertinenti anche come immagini illustrative del processo descritto.
+Evita loghi, etichette sovrapposte e immagini contraddittorie. Per ogni scena
+restituisci da 1 a 3 indici in ordine di pertinenza. Se non trovi una ripresa
+pertinente restituisci una lista vuota. JSON {"selections":[[0,2],[1]]}.
+Scene: """+json.dumps(brief,ensure_ascii=False)+"\nCatalogo: "+json.dumps(catalog,ensure_ascii=False)
     def validate(data):
-        selections = data.get("selections")
-        if not isinstance(selections, list) or len(selections) != len(scenes):
+        rows=data.get("selections")
+        if not isinstance(rows,list) or len(rows)!=len(scenes):
             raise ValueError("Selezione non valida")
-        out=[]
-        for ids, options in zip(selections, candidates):
-            lookup={c["id"]:c for c in options}
-            if not isinstance(ids,list) or not 1 <= len(ids) <= 3 or any(i not in lookup for i in ids):
-                raise ValueError("Nessun filmato pertinente per una scena")
-            out.append([lookup[i] for i in dict.fromkeys(ids)])
-        return out
-    return request_json(prompt, validate)
+        return [[i for i in row[:3] if type(i) is int and 0<=i<len(items)]
+                if isinstance(row,list) else [] for row in rows]
+    try:
+        selected=request_json(prompt,validate)
+    except RuntimeError:
+        selected=[[] for _ in scenes]
+    result=[]
+    for scene,indices in zip(scenes,selected):
+        picked=[items[i] for i in dict.fromkeys(indices)]
+        if not picked:
+            ranked=sorted(items,key=lambda c:relevance(c,scene),reverse=True)
+            picked=[c for c in ranked[:3] if relevance(c,scene)>0]
+        if not picked:
+            raise RuntimeError("Nessuna ripresa pertinente per: "+scene["text"][:100])
+        result.append(picked)
+    return result
 
 def video_url(item):
     if item.get("source") == "archive":
         return item["url"]
     # Le versioni transcodificate riducono i download dei master molto grandi.
-    data=api({"action":"query","pageids":str(item["id"]),"prop":"videoinfo",
-              "viprop":"derivatives"})
+    try:
+        data=api({"action":"query","pageids":str(item["id"]),"prop":"videoinfo",
+                  "viprop":"derivatives"})
+    except (requests.RequestException, RuntimeError, ValueError):
+        return item["url"]
     pages=data.get("query", {}).get("pages", [])
     info=(pages[0].get("videoinfo") or [{}])[0] if pages else {}
     derivatives=info.get("derivatives", [])
@@ -255,7 +286,7 @@ def render_stock(scenes, durations, audio, subtitles, output, folder):
                 path=download(item,folder/"sources")
                 length,w,h=probe(path)
                 sources.append((item,path,length,w,h))
-                if sum(max(0,s[2]-.2) for s in sources) >= seconds and len(sources) >= min(2,len(options)):
+                if sum(max(0,s[2]-used.get(s[0]["id"],0)-.2) for s in sources) >= seconds and len(sources) >= min(2,len(options)):
                     break
             except (requests.RequestException,RuntimeError,ValueError,subprocess.CalledProcessError) as exc:
                 log.warning("Filmato %s non disponibile: %s",item["id"],exc)
