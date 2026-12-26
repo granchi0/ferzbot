@@ -258,7 +258,7 @@ class ScenePainter:
                   "network":"chip|processore|circuit", "abstract":"sequenz|dat[io]"}
         import re
         detail=scene.get("label","") + " " + scene["text"]
-        alt=bool(re.search(keywords[kind],detail,re.I))
+        alt=bool(re.search(keywords.get(kind, r"(?!)"),detail,re.I))
         self.art=artwork(kind,a,b,int(alt))
         glow=Image.new("RGBA",(W,H))
         ImageDraw.Draw(glow).ellipse((90,260,450,620),fill=a+(48,))
