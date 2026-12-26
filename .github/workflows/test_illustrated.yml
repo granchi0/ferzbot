@@ -1,0 +1,27 @@
+name: Test illustrated video
+on:
+  push:
+    branches:
+      - ferzvideo-illustrated
+  pull_request:
+    paths:
+      - 'shorts-telegram-bot/**'
+      - '.github/workflows/**'
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: shorts-telegram-bot
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-dejavu-core
+          pip install -r requirements.txt
+      - name: Run tests
+        run: python -m unittest discover -s tests -v

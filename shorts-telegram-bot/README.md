@@ -1,49 +1,30 @@
-# YouTube Shorts Telegram Bot + GitHub Actions
+# FerzVideo
 
-Bot Telegram che genera **YouTube Shorts verticali (9:16, 1080x1920)** combinando:
-- un video **gameplay** di sfondo (ritagliato in verticale da un punto casuale);
-- una **storia breve** curiosa/divertente generata con Gemini (o scritta da te);
-- **voce neurale italiana** (`edge-tts`) gratuita;
-- **sottotitoli dinamici word-by-word** in stile Shorts/TikTok (`.ass` con parola attiva evidenziata in giallo);
-- **rendering FFmpeg su GitHub Actions**, con invio automatico del video finito direttamente nella chat Telegram.
+Bot Telegram per video verticali illustrati e clip da video lunghi. Il rendering avviene sui runner GitHub Actions. Il PC può rimanere spento.
 
-## Architettura
+## Video illustrati
 
-1. Invii `/genera <argomento>` o `/storia <testo>` al bot Telegram.
-2. Il bot avvia il workflow GitHub Actions (`generate_short.yml`) passando `topic`/`custom_script` e `chat_id`.
-3. GitHub Actions esegue `src/pipeline.py`:
-   - genera il testo (con Gemini API se non hai passato `/storia`),
-   - sintetizza la voce e i timestamp delle parole con `edge-tts`,
-   - crea i sottotitoli `.ass`,
-   - unisce gameplay + audio + sottotitoli con `ffmpeg`,
-   - invia `output/short.mp4` alla tua chat Telegram tramite Bot API.
+Il workflow `.github/workflows/generate_short.yml` genera una sceneggiatura a scene con Gemini, recupera quando disponibili brevi estratti da Wikipedia in italiano e prepara uno storyboard. Le illustrazioni vettoriali sono disegnate dal programma con Pillow, animate con movimenti di camera, elementi in movimento e transizioni, poi montate con FFmpeg. Il formato finale è 720 × 1280 a 24 fps.
 
-## Configurazione rapida
+La voce usa Edge TTS con ritmo leggermente rallentato. I sottotitoli seguono i confini delle parole restituiti dal servizio. Se i confini mancano, i tempi sono stimati sulla durata della scena. Le etichette delle scene e le immagini sono illustrative. Il file `storyboard.json` nell'artefatto contiene testo, motivi e riferimenti consultati. Gli estratti sono contesto per il modello e richiedono comunque verifica editoriale.
 
-### 1. Crea il repository su GitHub
-Carica questa cartella in un repository GitHub (pubblico o privato; per i privati hai 2.000 minuti/mese gratuiti su GitHub Actions).
+## Uso
 
-### 2. Aggiungi i video gameplay
-Hai due opzioni:
-- **Opzione A (consigliata per repo leggero):** carica uno o più file `.mp4` (es. Minecraft parkour, Subway Surfers, GTA) su una **GitHub Release** o su un URL diretto e imposta la variabile repository `GAMEPLAY_URL` su GitHub (`Settings -> Secrets and variables -> Actions -> Variables`).
-- **Opzione B:** metti un file `.mp4` (sotto i 100 MB) dentro `assets/gameplay/`.
+- `/genera <argomento>` crea una storia divulgativa illustrata.
+- `/storia <testo>` mantiene le parole fornite e le divide in scene. Il limite è 180 parole.
+- Il workflow `clip_youtube.yml` continua a produrre clip da video lunghi tramite dispatch manuale o integrazione esistente.
 
-### 3. Imposta i Secrets su GitHub
-In `Settings -> Secrets and variables -> Actions -> Secrets` aggiungi:
-- `TELEGRAM_BOT_TOKEN`: il token del bot ottenuto da `@BotFather`.
-- `GEMINI_API_KEY`: chiave API gratuita da Google AI Studio (serve per `/genera`; non serve se usi solo `/storia`).
+Il bot può continuare a usare il webhook Google Apps Script già configurato. La cartella `gas` è un esempio e non aggiorna automaticamente lo script pubblicato. Il workflow accetta gli stessi input di prima, inclusi `voice` e `chat_id`. La voce predefinita è `it-IT-DiegoNeural`. È possibile scegliere un'altra voce supportata tramite l'input del workflow.
 
-### 4. Avvia il Bot Telegram
-Puoi avviare il bot dal tuo PC (quando ti serve) oppure su un piccolo server/hosting gratuito:
+## Servizi e costi
 
-```bash
-cd bot
-pip install -r requirements.txt
-cp .env.example .env
-# Compila .env con TELEGRAM_BOT_TOKEN, GITHUB_TOKEN (PAT con permesso Actions: write) e GITHUB_REPO
-python telegram_bot.py
-```
+- GitHub Actions usa runner standard Ubuntu. I repository pubblici hanno uso gratuito dei runner standard. Per quelli privati valgono le quote del piano e i limiti di fatturazione. Gli artefatti sono conservati per tre giorni e consumano spazio.
+- Gemini usa `gemini-3.5-flash-lite` per impostazione predefinita. Il piano gratuito ha quote per progetto. Si può cambiare modello tramite la variabile d'ambiente `GEMINI_MODEL` nel workflow. Verificare che il progetto AI Studio sia sul livello gratuito.
+- Edge TTS dipende da un servizio online esterno e può subire interruzioni o cambiamenti. Non è garantita una voce indistinguibile da una registrazione umana.
+- Non sono richiesti servizi di generazione video a pagamento. Le illustrazioni hanno uno stile grafico vettoriale, con un insieme finito di soggetti.
 
-### Comandi del bot
-- `/genera <argomento>` — Genera una storia AI sul tema scelto e crea il video.
-- `/storia <testo>` — Usa il tuo testo esatto per voce e sottotitoli.
+## Configurazione esistente
+
+I secret Actions necessari sono `GEMINI_API_KEY` e `TELEGRAM_BOT_TOKEN`. Il primo non serve per `/storia`. Il workflow nella radice del repository è quello attivo su GitHub. La copia annidata in `shorts-telegram-bot/.github` non viene eseguita da GitHub.
+
+I test della pipeline illustrata sono eseguiti dal workflow `test_illustrated.yml`, su runner cloud. Per generare clip da video di terzi, usare contenuti per cui si dispone dei diritti necessari.

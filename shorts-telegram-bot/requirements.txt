@@ -1,3 +1,4 @@
-google-genai>=1.0.0
-edge-tts>=6.1.12
-requests>=2.31.0
+google-genai>=1.0.0,<2
+edge-tts>=7.2,<8
+requests>=2.31,<3
+Pillow>=10.4,<13
