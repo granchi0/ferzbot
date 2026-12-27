@@ -285,7 +285,9 @@ def render_visual(scenes,durations,audio,subtitles,output,folder):
             new_items=search_candidates(extra)
             shared.update(new_items)
             found.update(new_items)
-        if remaining>.04:
+        from src.volcano_visuals import mode_for
+        diagram_mode=mode_for(scene["text"],context)
+        if remaining>.04 and not diagram_mode:
             # Fotografie documentarie animate quando il repertorio video non basta.
             from src.stock_images import image_candidates, download_image
             from src.local_vision import review_image
@@ -306,10 +308,20 @@ def render_visual(scenes,durations,audio,subtitles,output,folder):
                 except (requests.RequestException,OSError,ValueError,RuntimeError) as exc:
                     log.warning("Fotografia non disponibile: %s",exc)
         if remaining>.04:
+            mode=diagram_mode
+            if mode:
+                key=f"diagram:{mode}:{i}"
+                approved.append({"item":{"id":key,"source":"diagram","title":"Illustrazione "+mode,
+                    "license":"Generata da FerzVideo"},"start":0.0,"span":remaining,"score":0})
+                plan,remaining=plan_options(approved,seconds,used)
+        if remaining>.04:
             raise RuntimeError(f"Riprese pertinenti e pulite insufficienti per la scena {i+1}: mancano {remaining:.1f} secondi.")
         for opt,span in plan:
             target=folder/f"cut_{len(cuts):03d}.mp4"
-            if opt["item"].get("source")=="image":
+            if opt["item"].get("source")=="diagram":
+                from src.volcano_visuals import render
+                render(opt["item"]["id"].split(":")[1],span,target)
+            elif opt["item"].get("source")=="image":
                 render_image(opt,span,target)
             else:
                 crop_clip(opt,span,target)

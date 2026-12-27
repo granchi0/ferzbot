@@ -26,6 +26,8 @@ jobs:
         run: python -m unittest discover -s tests -v
       - name: Check cloud visual fallback
         run: python -m tests.check_local_vision
+      - name: Check animated diagrams
+        run: python -m tests.check_volcano_visuals
       - name: Test stock archive access
         run: python -m tests.check_archive
       - name: Render stock preview
