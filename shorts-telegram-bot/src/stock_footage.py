@@ -108,17 +108,17 @@ def search(query):
             log.warning("Ricerca Commons non disponibile: %s",exc)
         except (requests.RequestException,ValueError):
             _commons_busy=True
-    if not results:
-        found={}
+    if len(results)<8:
+        found={str(item["id"]):item for item in results}
         for cat in categories(query):
             try:
                 for item in category_files(cat):
-                    found[item["id"]]=item
+                    found[str(item["id"])]=item
             except (requests.RequestException,ValueError,RuntimeError):
                 continue
         results=list(found.values())
-    if not results:
-        found={}
+    if len(results)<5:
+        found={str(item["id"]):item for item in results}
         for cat in discover_categories(query):
             try:
                 for item in category_files(cat):
@@ -126,9 +126,9 @@ def search(query):
             except (requests.RequestException,ValueError,RuntimeError):
                 continue
         results=list(found.values())
-    if not results:
+    if len(results)<4:
         try:
-            results=search_archive(query)
+            results=list({str(item["id"]):item for item in results+search_archive(query)}.values())
         except (requests.RequestException,ValueError):
             log.warning("Ricerca Internet Archive non disponibile")
     return results

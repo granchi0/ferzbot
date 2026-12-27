@@ -167,6 +167,11 @@ Restituisci JSON {{"queries":["..."]}}."""
             log.warning("Espansione ricerca non disponibile con %s",model)
     return []
 
+def sample_starts(length,span,count):
+    available=max(0,length-span-.1)
+    return ([available/2] if count==1 else
+            [available*j/(count-1) for j in range(count)])
+
 def prepare(candidates, folder, used, seen):
     pools=[]
     for item in candidates:
@@ -174,11 +179,11 @@ def prepare(candidates, folder, used, seen):
         try:
             path=download(item,folder/"sources")
             length,w,h=probe(path)
-            span=min(7.5,length-.3)
+            span=min(12.0,length-.3)
             if span<1.6:
                 continue
             count=min(8,max(1,int((length-.1)//span)))
-            starts=[max(0,(length-span-.1)*(j+.5)/count) for j in range(count)]
+            starts=sample_starts(length,span,count)
             intervals=used.get(key,[])+seen.get(key,[])
             options=[{"item":item,"path":path,"start":start,"span":span,
                       "width":w,"height":h} for start in starts
@@ -226,9 +231,10 @@ def render_visual(scenes,durations,audio,subtitles,output,folder):
         for attempt in range(4):
             ranked=sorted(found.values(),key=lambda c:relevance(c,scene),reverse=True)
             # Ogni verifica registra gli intervalli esaminati per evitare ripetizioni.
-            for batch_start in range(0,min(len(ranked),18),5):
+            log.warning("Scena %s: %.1f secondi, %s candidati",i+1,seconds,len(ranked))
+            for batch_start in range(0,min(len(ranked),35),5):
                 batch=ranked[batch_start:batch_start+5]
-                for _ in range(3):
+                for _ in range(6):
                     options=prepare(batch,folder,used,seen)
                     if not options:
                         break
@@ -251,13 +257,17 @@ def render_visual(scenes,durations,audio,subtitles,output,folder):
                 continue
             extra=suggest_queries(scene,context,queries)
             if not extra:
+                # Varianti piu brevi delle ricerche gia pertinenti.
+                extra=list(dict.fromkeys(" ".join(q.split()[:2]) for q in queries if len(q.split())>2))
+                extra=[q for q in extra if q.lower() not in {v.lower() for v in queries}][:3]
+            if not extra:
                 break
             queries.extend(extra)
             new_items=search_candidates(extra)
             shared.update(new_items)
             found.update(new_items)
         if remaining>.04:
-            raise RuntimeError(f"Riprese pertinenti e pulite insufficienti per la scena {i+1}. Riprova.")
+            raise RuntimeError(f"Riprese pertinenti e pulite insufficienti per la scena {i+1}: mancano {remaining:.1f} secondi.")
         for opt,span in plan:
             target=folder/f"cut_{len(cuts):03d}.mp4"
             crop_clip(opt,span,target)

@@ -1,5 +1,6 @@
 import unittest
 from src.footage_story import validate_scenes
+from src.visual_montage import sample_starts
 
 def scene(text):
     return {"text":text,"queries":["volcanic lava flow","volcano crater"]}
@@ -18,6 +19,10 @@ class StoryRecoveryTests(unittest.TestCase):
         for value in ([],None,{"scenes":[None]}):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 validate_scenes(value)
+
+    def test_sample_intervals_do_not_overlap(self):
+        starts=sample_starts(50,12,4)
+        self.assertTrue(all(b-a>=12 for a,b in zip(starts,starts[1:])))
 
     def test_custom_text_preserved(self):
         originals=[{"text":"La lava scorre."}]
