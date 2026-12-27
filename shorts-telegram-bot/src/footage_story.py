@@ -57,6 +57,23 @@ VOLCANO_STORIES = [
     ]
 ]
 
+DESERT_STORIES = [
+    [
+        ("Un deserto si definisce soprattutto per la scarsità di precipitazioni. Il Sahara è uno dei grandi esempi di deserto caldo.", "Sahara desert landscape", "Sahara rocky desert"),
+        ("Le dune coprono soltanto una parte del Sahara. In molte zone affiorano rocce o si estendono pianure di ghiaia.", "Sahara gravel plain", "Sahara sand dunes"),
+        ("Il vento sposta i granelli lungo il pendio di una duna. Quando la sabbia supera la cresta può scivolare sul lato riparato.", "sand dune wind erosion", "Sahara dune slip face"),
+        ("Nelle oasi l'acqua può affiorare dalla falda sotterranea, sostenendo palme e coltivazioni anche dove piove pochissimo.", "Sahara oasis palms", "desert groundwater oasis"),
+        ("Il paesaggio cambia quindi con il vento, la disponibilità d'acqua e il tipo di roccia esposto in superficie.", "Sahara desert rock formations", "Sahara dunes oasis")
+    ],
+    [
+        ("Nel Sahara le superfici di sabbia convivono con altopiani rocciosi e distese di ghiaia. Il deserto non è un unico mare di dune.", "Sahara rocky plateau", "Sahara sand sea"),
+        ("La forma delle dune dipende dal vento e dalla quantità di sabbia disponibile. Alcune crescono a mezzaluna, con le punte rivolte sottovento.", "barchan crescent sand dunes", "Sahara barchan dunes"),
+        ("I granelli saltano vicino al suolo quando il vento li solleva e li rimette in movimento con piccoli urti.", "wind blowing sand grains", "sand transport desert"),
+        ("L'acqua può concentrarsi nelle depressioni alimentate da falde sotterranee. Qui la vegetazione rende visibile il contrasto con il terreno arido.", "Sahara oasis water palms", "desert oasis aerial"),
+        ("Anche in un clima secco l'acqua può modellare le rocce durante piogge intense, scavando alvei che restano asciutti per lunghi periodi.", "Sahara dry river wadi", "desert dry river valley")
+    ]
+]
+
 def volcano_backup(topic):
     normalized=re.sub(r"[^a-zà-ÿ ]"," ",topic.lower())
     normalized=" ".join(normalized.split())
@@ -66,6 +83,15 @@ def volcano_backup(topic):
     import random
     story=random.choice(VOLCANO_STORIES)
     return validate_scenes({"scenes":[{"text":t,"queries":[a,b]} for t,a,b in story]})
+
+def desert_backup(topic):
+    normalized=" ".join(re.sub(r"[^a-zà-ÿ ]"," ",topic.lower()).split())
+    if normalized not in {"deserto","il deserto","sul deserto","approfondimento sul deserto",
+                          "un approfondimento sul deserto","come funziona il deserto"}:
+        return None
+    import random
+    return validate_scenes({"scenes":[{"text":t,"queries":[a,b]}
+        for t,a,b in random.choice(DESERT_STORIES)]})
 
 def generate_footage_plan(topic):
     notes = research_notes(topic)
@@ -93,7 +119,7 @@ parafrasi accurata. Niente URL, bibliografie o enciclopedie nella voce.
     try:
         return request_json(prompt, validate_topic), notes
     except RuntimeError:
-        backup=volcano_backup(topic)
+        backup=volcano_backup(topic) or desert_backup(topic)
         if backup is None:
             raise
         return backup, notes
