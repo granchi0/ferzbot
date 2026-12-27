@@ -15,6 +15,7 @@ from src.video_editor import _escape_ffmpeg_filter_path
 
 log=logging.getLogger(__name__)
 MODELS=("gemini-3.5-flash-lite","gemini-3.1-flash-lite","gemini-3.8-flash")
+_visual_api_unavailable=False
 
 def frame_at(path, t):
     cmd=["ffmpeg","-v","error","-ss",f"{t:.3f}","-i",str(path),"-frames:v","1",
@@ -43,6 +44,10 @@ def clip_rows(data):
     raise ValueError("Formato della verifica visiva non valido")
 
 def inspect(scene, options, context=""):
+    global _visual_api_unavailable
+    if _visual_api_unavailable or os.environ.get("FERZVIDEO_LOCAL_VISION")=="1":
+        from src.local_vision import review
+        return review(scene,options)
     key=os.environ.get("GEMINI_API_KEY","")
     if not key:
         raise RuntimeError("GEMINI_API_KEY necessaria per verificare le riprese.")
@@ -93,7 +98,10 @@ relevance va da 0 a 5. Se nessuna clip è adatta restituisci una lista vuota.
         except (errors.APIError,ValueError,TypeError,KeyError,TimeoutError,httpx.HTTPError) as exc:
             last=exc
             log.warning("Verifica visiva non riuscita con %s",model)
-    raise RuntimeError("Verifica visiva non disponibile. Riprova più tardi.") from last
+    _visual_api_unavailable=True
+    log.warning("Verifica Gemini non disponibile, uso CLIP e OCR sul runner")
+    from src.local_vision import review
+    return review(scene,options)
 
 def crop_geometry(width,height):
     if width/height >= 9/16:
@@ -103,6 +111,25 @@ def crop_geometry(width,height):
         w=width//2*2
         h=min(height//2*2,round(w*16/9)//2*2)
     return max(2,w),max(2,h)
+
+def render_image(opt,span,target):
+    from PIL import Image
+    from src.local_vision import center_vertical
+    with Image.open(opt["path"]) as original:
+        image=center_vertical(original.convert("RGB"))
+        image=image.resize((1080,1920),Image.Resampling.LANCZOS)
+        still=target.with_suffix(".png")
+        image.save(still)
+    try:
+        frames=max(1,round(span*24))
+        vf=("zoompan=z='min(1.0+0.0003*on,1.08)':"
+            "x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':"
+            f"d={frames}:s=720x1280:fps=24,setsar=1,format=yuv420p")
+        subprocess.run(["ffmpeg","-v","error","-y","-i",str(still),"-vf",vf,
+            "-frames:v",str(frames),"-an","-c:v","libx264","-preset","veryfast",
+            "-crf","23","-threads","2",str(target)],check=True)
+    finally:
+        still.unlink(missing_ok=True)
 
 def crop_clip(opt, span, target):
     w,h=crop_geometry(opt["width"],opt["height"])
@@ -159,6 +186,11 @@ Restituisci JSON {{"queries":["..."]}}."""
             log.warning("Espansione ricerca non disponibile con %s",model)
     return []
 
+def sample_starts(length,span,count):
+    available=max(0,length-span-.1)
+    return ([available/2] if count==1 else
+            [available*j/(count-1) for j in range(count)])
+
 def prepare(candidates, folder, used, seen):
     pools=[]
     for item in candidates:
@@ -166,11 +198,11 @@ def prepare(candidates, folder, used, seen):
         try:
             path=download(item,folder/"sources")
             length,w,h=probe(path)
-            span=min(7.5,length-.3)
+            span=min(12.0,length-.3)
             if span<1.6:
                 continue
             count=min(8,max(1,int((length-.1)//span)))
-            starts=[max(0,(length-span-.1)*(j+.5)/count) for j in range(count)]
+            starts=sample_starts(length,span,count)
             intervals=used.get(key,[])+seen.get(key,[])
             options=[{"item":item,"path":path,"start":start,"span":span,
                       "width":w,"height":h} for start in starts
@@ -218,9 +250,10 @@ def render_visual(scenes,durations,audio,subtitles,output,folder):
         for attempt in range(4):
             ranked=sorted(found.values(),key=lambda c:relevance(c,scene),reverse=True)
             # Ogni verifica registra gli intervalli esaminati per evitare ripetizioni.
-            for batch_start in range(0,min(len(ranked),18),5):
+            log.warning("Scena %s: %.1f secondi, %s candidati",i+1,seconds,len(ranked))
+            for batch_start in range(0,min(len(ranked),35),5):
                 batch=ranked[batch_start:batch_start+5]
-                for _ in range(3):
+                for _ in range(6):
                     options=prepare(batch,folder,used,seen)
                     if not options:
                         break
@@ -243,16 +276,55 @@ def render_visual(scenes,durations,audio,subtitles,output,folder):
                 continue
             extra=suggest_queries(scene,context,queries)
             if not extra:
+                # Varianti piu brevi delle ricerche gia pertinenti.
+                extra=list(dict.fromkeys(" ".join(q.split()[:2]) for q in queries if len(q.split())>2))
+                extra=[q for q in extra if q.lower() not in {v.lower() for v in queries}][:3]
+            if not extra:
                 break
             queries.extend(extra)
             new_items=search_candidates(extra)
             shared.update(new_items)
             found.update(new_items)
+        from src.volcano_visuals import mode_for
+        diagram_mode=mode_for(scene["text"],context)
+        if remaining>.04 and not diagram_mode:
+            # Fotografie documentarie animate quando il repertorio video non basta.
+            from src.stock_images import image_candidates, download_image
+            from src.local_vision import review_image
+            for item in image_candidates(scene):
+                key=str(item["id"])
+                if key in used:
+                    continue
+                try:
+                    path=download_image(item,folder/"images")
+                    if not review_image(item,path,scene):
+                        continue
+                    approved.append({"item":item,"path":path,"start":0.0,
+                                     "span":min(8.0,seconds),"score":4.0,
+                                     "focus":[50,50,50,50]})
+                    plan,remaining=plan_options(approved,seconds,used)
+                    if remaining<=.04:
+                        break
+                except (requests.RequestException,OSError,ValueError,RuntimeError) as exc:
+                    log.warning("Fotografia non disponibile: %s",exc)
         if remaining>.04:
-            raise RuntimeError(f"Riprese pertinenti e pulite insufficienti per la scena {i+1}. Riprova.")
+            mode=diagram_mode
+            if mode:
+                key=f"diagram:{mode}:{i}"
+                approved.append({"item":{"id":key,"source":"diagram","title":"Illustrazione "+mode,
+                    "license":"Generata da FerzVideo"},"start":0.0,"span":remaining,"score":0})
+                plan,remaining=plan_options(approved,seconds,used)
+        if remaining>.04:
+            raise RuntimeError(f"Riprese pertinenti e pulite insufficienti per la scena {i+1}: mancano {remaining:.1f} secondi.")
         for opt,span in plan:
             target=folder/f"cut_{len(cuts):03d}.mp4"
-            crop_clip(opt,span,target)
+            if opt["item"].get("source")=="diagram":
+                from src.volcano_visuals import render
+                render(opt["item"]["id"].split(":")[1],span,target)
+            elif opt["item"].get("source")=="image":
+                render_image(opt,span,target)
+            else:
+                crop_clip(opt,span,target)
             cuts.append(target)
             item=opt["item"]
             key=str(item["id"])

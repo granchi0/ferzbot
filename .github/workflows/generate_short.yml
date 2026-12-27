@@ -38,10 +38,13 @@ jobs:
       - name: Install system dependencies (FFmpeg & fonts)
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg fonts-dejavu-core
+          sudo apt-get install -y ffmpeg fonts-dejavu-core tesseract-ocr
 
       - name: Install Python dependencies
-        run: pip install -r requirements.txt
+        run: |
+          pip install -r requirements.txt
+          pip install --index-url https://download.pytorch.org/whl/cpu torch==2.6.0
+          pip install -r requirements-vision.txt
 
       - name: Generate Short video
         env:
