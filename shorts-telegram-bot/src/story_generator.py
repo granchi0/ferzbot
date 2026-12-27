@@ -16,7 +16,7 @@ log = logging.getLogger(__name__)
 MOTIFS = ("space","ocean","nature","city","science","history","network","abstract",
           "clock","eye","wave","book","gear","volcano","map","cell")
 PALETTES = ("space","ocean","nature","city","science","history","network","abstract")
-MODELS = ("gemini-3.8-flash","gemini-3.5-flash-lite","gemini-3.1-flash-lite")
+MODELS = ("gemini-3.1-flash-lite","gemini-3.5-flash-lite","gemini-3.8-flash")
 SHOTS = ("wide","close","detail","left","right")
 
 def research_notes(topic):
@@ -46,7 +46,7 @@ def request_json(prompt, validator):
     key = os.environ.get("GEMINI_API_KEY")
     if not key:
         raise RuntimeError("GEMINI_API_KEY non impostata.")
-    client = genai.Client(api_key=key, http_options={"timeout": 60000, "retry_options": {"attempts": 1}})
+    client = genai.Client(api_key=key, http_options={"timeout": 30000, "retry_options": {"attempts": 1}})
     preferred = os.environ.get("GEMINI_MODEL", "").strip()
     models = list(dict.fromkeys(([preferred] if preferred else []) + list(MODELS)))
     last = None

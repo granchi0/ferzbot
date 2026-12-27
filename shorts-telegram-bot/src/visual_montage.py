@@ -239,6 +239,11 @@ def render_visual(scenes,durations,audio,subtitles,output,folder):
     shared={}
     context=" ".join(scene["text"] for scene in scenes)
     for i,(scene,seconds) in enumerate(zip(scenes,durations)):
+        from src.volcano_visuals import mode_for as volcano_mode
+        from src.desert_visuals import mode_for as desert_mode
+        vm=volcano_mode(scene["text"],context)
+        dm=desert_mode(scene["text"],context) if not vm else None
+        diagram=("volcano",vm) if vm else (("desert",dm) if dm else None)
         queries=list(scene["queries"])
         found=search_candidates(queries)
         shared.update(found)
@@ -266,7 +271,7 @@ def render_visual(scenes,durations,audio,subtitles,output,folder):
                         break
                 if remaining<=.04:
                     break
-            if remaining<=.04 or attempt==3:
+            if remaining<=.04 or attempt==3 or (diagram and attempt>=1):
                 break
             if attempt==2:
                 for other in scenes:
@@ -285,9 +290,7 @@ def render_visual(scenes,durations,audio,subtitles,output,folder):
             new_items=search_candidates(extra)
             shared.update(new_items)
             found.update(new_items)
-        from src.volcano_visuals import mode_for
-        diagram_mode=mode_for(scene["text"],context)
-        if remaining>.04 and not diagram_mode:
+        if remaining>.04 and not diagram:
             # Fotografie documentarie animate quando il repertorio video non basta.
             from src.stock_images import image_candidates, download_image
             from src.local_vision import review_image
@@ -308,9 +311,9 @@ def render_visual(scenes,durations,audio,subtitles,output,folder):
                 except (requests.RequestException,OSError,ValueError,RuntimeError) as exc:
                     log.warning("Fotografia non disponibile: %s",exc)
         if remaining>.04:
-            mode=diagram_mode
-            if mode:
-                key=f"diagram:{mode}:{i}"
+            if diagram:
+                domain,mode=diagram
+                key=f"diagram:{domain}:{mode}:{i}"
                 approved.append({"item":{"id":key,"source":"diagram","title":"Illustrazione "+mode,
                     "license":"Generata da FerzVideo"},"start":0.0,"span":remaining,"score":0})
                 plan,remaining=plan_options(approved,seconds,used)
@@ -319,8 +322,12 @@ def render_visual(scenes,durations,audio,subtitles,output,folder):
         for opt,span in plan:
             target=folder/f"cut_{len(cuts):03d}.mp4"
             if opt["item"].get("source")=="diagram":
-                from src.volcano_visuals import render
-                render(opt["item"]["id"].split(":")[1],span,target)
+                _,domain,mode,_=opt["item"]["id"].split(":")
+                if domain=="volcano":
+                    from src.volcano_visuals import render
+                else:
+                    from src.desert_visuals import render
+                render(mode,span,target)
             elif opt["item"].get("source")=="image":
                 render_image(opt,span,target)
             else:

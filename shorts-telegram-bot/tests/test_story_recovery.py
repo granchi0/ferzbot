@@ -2,7 +2,7 @@ import unittest
 from src.footage_story import validate_scenes
 from src.visual_montage import sample_starts
 from src.volcano_visuals import mode_for
-from src.footage_story import volcano_backup
+from src.footage_story import volcano_backup, desert_backup
 
 def scene(text):
     return {"text":text,"queries":["volcanic lava flow","volcano crater"]}
@@ -31,6 +31,13 @@ class StoryRecoveryTests(unittest.TestCase):
         self.assertIsNotNone(volcano_backup("approfondimento sui vulcani"))
         self.assertEqual(mode_for("La lava si raffredda."),"lava")
         self.assertIsNone(mode_for("Una stella esplode.","Una stella esplode."))
+
+    def test_desert_backup(self):
+        from src.desert_visuals import mode_for as desert_mode
+        self.assertIsNotNone(desert_backup("approfondimento sul deserto"))
+        self.assertIsNone(desert_backup("deserto polare"))
+        self.assertEqual(desert_mode("Il vento sposta la sabbia.","Il Sahara è un deserto."),"wind")
+        self.assertIsNone(desert_mode("Il vento soffia.","Sul pianeta Venere."))
 
     def test_custom_text_preserved(self):
         originals=[{"text":"La lava scorre."}]

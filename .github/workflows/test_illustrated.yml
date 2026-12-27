@@ -34,10 +34,10 @@ jobs:
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           FERZVIDEO_LOCAL_VISION: "1"
-        run: python -m src.pipeline --topic "approfondimento sui vulcani" --output output/recovery.mp4
+        run: python -m src.pipeline --topic "approfondimento sul deserto" --output output/recovery.mp4
       - name: Upload preview
         uses: actions/upload-artifact@v4
         with:
-          name: volcano-recovery-preview
+          name: desert-recovery-preview
           path: shorts-telegram-bot/output/recovery.mp4
           retention-days: 3
