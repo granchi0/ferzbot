@@ -15,6 +15,7 @@ from src.video_editor import _escape_ffmpeg_filter_path
 
 log=logging.getLogger(__name__)
 MODELS=("gemini-3.5-flash-lite","gemini-3.1-flash-lite","gemini-3.8-flash")
+_visual_api_unavailable=False
 
 def frame_at(path, t):
     cmd=["ffmpeg","-v","error","-ss",f"{t:.3f}","-i",str(path),"-frames:v","1",
@@ -43,6 +44,10 @@ def clip_rows(data):
     raise ValueError("Formato della verifica visiva non valido")
 
 def inspect(scene, options, context=""):
+    global _visual_api_unavailable
+    if _visual_api_unavailable or os.environ.get("FERZVIDEO_LOCAL_VISION")=="1":
+        from src.local_vision import review
+        return review(scene,options)
     key=os.environ.get("GEMINI_API_KEY","")
     if not key:
         raise RuntimeError("GEMINI_API_KEY necessaria per verificare le riprese.")
@@ -93,7 +98,10 @@ relevance va da 0 a 5. Se nessuna clip è adatta restituisci una lista vuota.
         except (errors.APIError,ValueError,TypeError,KeyError,TimeoutError,httpx.HTTPError) as exc:
             last=exc
             log.warning("Verifica visiva non riuscita con %s",model)
-    raise RuntimeError("Verifica visiva non disponibile. Riprova più tardi.") from last
+    _visual_api_unavailable=True
+    log.warning("Verifica Gemini non disponibile, uso CLIP e OCR sul runner")
+    from src.local_vision import review
+    return review(scene,options)
 
 def crop_geometry(width,height):
     if width/height >= 9/16:
