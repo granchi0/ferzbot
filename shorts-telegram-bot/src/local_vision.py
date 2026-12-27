@@ -68,3 +68,27 @@ def review(scene,options):
         except (OSError,ValueError,subprocess.SubprocessError) as exc:
             log.warning("Verifica locale della ripresa fallita: %s",exc)
     return approved
+
+def review_image(item,path,scene):
+    import torch
+    if relevance(item,scene)<=0:
+        return False
+    try:
+        with Image.open(path) as original:
+            image=original.convert("RGB")
+        image.thumbnail((1600,1600))
+        if contains_text(image):
+            return False
+        model,processor=model_and_processor()
+        positives=["a documentary photograph of "+q for q in scene["queries"][:4]]
+        negatives=["a blank screen","a page of printed text","a television logo","a graphic illustration"]
+        inputs=processor(text=positives+negatives,images=[image,center_vertical(image)],
+                         return_tensors="pt",padding=True,truncation=True)
+        with torch.inference_mode():
+            logits=model(**inputs).logits_per_image
+        positive=logits[:,:len(positives)].max(dim=1).values
+        negative=logits[:,len(positives):].max(dim=1).values
+        return float(positive.min())>=18 and float((positive-negative).min())>=.5
+    except (OSError,ValueError,subprocess.SubprocessError) as exc:
+        log.warning("Fotografia non verificabile: %s",exc)
+        return False

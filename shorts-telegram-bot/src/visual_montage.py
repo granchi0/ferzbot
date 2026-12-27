@@ -112,6 +112,25 @@ def crop_geometry(width,height):
         h=min(height//2*2,round(w*16/9)//2*2)
     return max(2,w),max(2,h)
 
+def render_image(opt,span,target):
+    from PIL import Image
+    from src.local_vision import center_vertical
+    with Image.open(opt["path"]) as original:
+        image=center_vertical(original.convert("RGB"))
+        image=image.resize((1080,1920),Image.Resampling.LANCZOS)
+        still=target.with_suffix(".png")
+        image.save(still)
+    try:
+        frames=max(1,round(span*24))
+        vf=("zoompan=z='min(1.0+0.0003*on,1.08)':"
+            "x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':"
+            f"d={frames}:s=720x1280:fps=24,setsar=1,format=yuv420p")
+        subprocess.run(["ffmpeg","-v","error","-y","-i",str(still),"-vf",vf,
+            "-frames:v",str(frames),"-an","-c:v","libx264","-preset","veryfast",
+            "-crf","23","-threads","2",str(target)],check=True)
+    finally:
+        still.unlink(missing_ok=True)
+
 def crop_clip(opt, span, target):
     w,h=crop_geometry(opt["width"],opt["height"])
     x1,y1,x2,y2=[v/100 for v in opt["focus"]]
@@ -267,10 +286,33 @@ def render_visual(scenes,durations,audio,subtitles,output,folder):
             shared.update(new_items)
             found.update(new_items)
         if remaining>.04:
+            # Fotografie documentarie animate quando il repertorio video non basta.
+            from src.stock_images import image_candidates, download_image
+            from src.local_vision import review_image
+            for item in image_candidates(scene):
+                key=str(item["id"])
+                if key in used:
+                    continue
+                try:
+                    path=download_image(item,folder/"images")
+                    if not review_image(item,path,scene):
+                        continue
+                    approved.append({"item":item,"path":path,"start":0.0,
+                                     "span":min(8.0,seconds),"score":4.0,
+                                     "focus":[50,50,50,50]})
+                    plan,remaining=plan_options(approved,seconds,used)
+                    if remaining<=.04:
+                        break
+                except (requests.RequestException,OSError,ValueError,RuntimeError) as exc:
+                    log.warning("Fotografia non disponibile: %s",exc)
+        if remaining>.04:
             raise RuntimeError(f"Riprese pertinenti e pulite insufficienti per la scena {i+1}: mancano {remaining:.1f} secondi.")
         for opt,span in plan:
             target=folder/f"cut_{len(cuts):03d}.mp4"
-            crop_clip(opt,span,target)
+            if opt["item"].get("source")=="image":
+                render_image(opt,span,target)
+            else:
+                crop_clip(opt,span,target)
             cuts.append(target)
             item=opt["item"]
             key=str(item["id"])
