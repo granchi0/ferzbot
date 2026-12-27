@@ -1,5 +1,6 @@
 """Sceneggiatura divulgativa e regia illustrata per scena."""
 import html
+import httpx
 import json
 import logging
 import os
@@ -45,15 +46,16 @@ def request_json(prompt, validator):
     key = os.environ.get("GEMINI_API_KEY")
     if not key:
         raise RuntimeError("GEMINI_API_KEY non impostata.")
-    client = genai.Client(api_key=key)
+    client = genai.Client(api_key=key, http_options={"timeout": 60000, "retry_options": {"attempts": 1}})
     preferred = os.environ.get("GEMINI_MODEL", "").strip()
     models = list(dict.fromkeys(([preferred] if preferred else []) + list(MODELS)))
     last = None
+    feedback = ""
     for model in models:
         for attempt in range(2):
             try:
                 response = client.models.generate_content(
-                    model=model, contents=prompt,
+                    model=model, contents=prompt + feedback,
                     config={"response_mime_type": "application/json", "max_output_tokens": 16000})
                 return validator(json.loads(response.text or ""))
             except errors.APIError as exc:
@@ -66,9 +68,18 @@ def request_json(prompt, validator):
                     time.sleep(3 + random.random()*2)
                     continue
                 break
+            except (httpx.HTTPError, TimeoutError) as exc:
+                last = exc
+                log.warning("Connessione Gemini non disponibile per %s", model)
+                if attempt == 0:
+                    time.sleep(2 + random.random()*2)
+                    continue
+                break
             except (ValueError, TypeError, AttributeError, KeyError) as exc:
                 last = exc
-                log.warning("Storyboard non valido da %s, nuovo tentativo", model)
+                feedback = ("\nLa risposta precedente non era valida. Correggi questo problema: "
+                            + str(exc)[:180] + ". Rispetta la struttura JSON richiesta.")
+                log.warning("Storyboard non valido da %s: %s", model, str(exc)[:180])
                 if attempt == 0:
                     continue
                 break

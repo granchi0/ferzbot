@@ -27,10 +27,10 @@ jobs:
       - name: Render stock preview
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-        run: python -m src.pipeline --topic "un approfondimento sulla prima guerra mondiale" --output output/recovery.mp4
+        run: python -m src.pipeline --topic "approfondimento sui vulcani" --output output/recovery.mp4
       - name: Upload preview
         uses: actions/upload-artifact@v4
         with:
-          name: recovery-preview
+          name: volcano-recovery-preview
           path: shorts-telegram-bot/output/recovery.mp4
           retention-days: 3

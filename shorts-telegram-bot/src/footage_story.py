@@ -4,6 +4,8 @@ import re
 from src.story_generator import request_json, research_notes, custom_plan
 
 def validate_scenes(data, originals=None):
+    if not isinstance(data, dict):
+        raise ValueError("Il JSON deve contenere un oggetto con scenes")
     rows = data.get("scenes", [])
     if not isinstance(rows, list) or not 1 <= len(rows) <= 10:
         raise ValueError("Scene non valide")
@@ -11,6 +13,8 @@ def validate_scenes(data, originals=None):
         raise ValueError("Numero scene non corrispondente")
     result=[]
     for i, row in enumerate(rows):
+        if not isinstance(row, dict):
+            raise ValueError("Ogni scena deve essere un oggetto")
         text = originals[i]["text"] if originals is not None else str(row.get("text","")).strip()
         queries = row.get("queries", [])
         if not text or len(text)>500 or not isinstance(queries,list) or not 2 <= len(queries) <= 4:
@@ -21,8 +25,10 @@ def validate_scenes(data, originals=None):
         result.append({"text": text, "queries": queries})
     if originals is None:
         count = len(" ".join(s["text"] for s in result).split())
-        if not 75 <= count <= 165 or not 4 <= len(result) <= 8:
-            raise ValueError("Durata della storia non valida")
+        if not 45 <= count <= 210:
+            raise ValueError(f"Narra da 60 a 150 parole, ricevute {count}")
+        if len(result) < 2:
+            raise ValueError("Dividi la storia in almeno due scene")
     return result
 
 SEARCH_GUIDANCE = """
@@ -31,7 +37,7 @@ riutilizzabili in un archivio video. Usa soggetti, luoghi, fenomeni e azioni
 visibili specifici. Le ricerche alternative devono essere pertinenti alla stessa
 frase e possibilmente mostrare dettagli diversi. Evita concetti astratti e
 parole come stock footage. Alterna panoramiche, dettagli e processi osservabili.
-Restituisci JSON con scenes, ogni elemento con text e queries (lista di stringhe).
+Restituisci esclusivamente un oggetto JSON con scenes, ogni elemento con text e queries (lista di stringhe).
 """
 
 def generate_footage_plan(topic):
@@ -39,7 +45,8 @@ def generate_footage_plan(topic):
     prompt=f"""Scrivi uno Short divulgativo italiano sul tema {topic}.
 Contesto accademico facoltativo, da valutare criticamente
 {json.dumps(notes,ensure_ascii=False)}
-Crea 4-8 scene, 85-145 parole. Apri con un fatto concreto, sviluppa meccanismi,
+Crea preferibilmente 5-6 scene, con 15-24 parole narrabili per scena e
+almeno 60 parole totali. Apri con un fatto concreto, sviluppa meccanismi,
 esempi e dettagli interessanti, chiudi con una conclusione utile. Evita riempitivi,
 numeri e citazioni inventati. Puoi citare per nome un autore pertinente con una
 parafrasi accurata. Niente URL, bibliografie o enciclopedie nella voce.
